@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "logix-tags": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/logix-tag-mcp", "--no-sync", "logix-tag-mcp"],
+      "env": {
+        "LOGIX_TAG_MCP_HOST": "192.168.1.10",
+        "LOGIX_TAG_MCP_LOG_DIR": "logix-tag-mcp-logs"
+      }
+    }
+  }
+}
