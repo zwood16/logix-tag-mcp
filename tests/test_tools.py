@@ -124,11 +124,24 @@ def test_server_registers_tools():
     tools = anyio.run(server.list_tools)
     assert sorted(t.name for t in tools) == [
         "controller_info",
+        "export_logger_csv",
         "get_data_type",
+        "get_logger_data",
+        "get_logger_summary",
+        "list_loggers",
         "list_tags",
         "read_struct",
         "read_tags",
         "refresh_tag_list",
+        "sample_tags",
+        "start_logger",
+        "stop_logger",
     ]
     schema = next(t for t in tools if t.name == "read_tags").input_schema
     assert "manager" not in schema["properties"]
+    schema = next(t for t in tools if t.name == "start_logger").input_schema
+    assert "registry" not in schema["properties"]
+    by_name = {t.name: t for t in tools}
+    assert by_name["start_logger"].annotations.read_only_hint is False
+    assert by_name["start_logger"].annotations.destructive_hint is False
+    assert by_name["get_logger_summary"].annotations.read_only_hint is True

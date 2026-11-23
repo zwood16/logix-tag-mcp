@@ -35,7 +35,12 @@ online name (Program:NAME.tag). list_tags returns full names usable directly.
 Workflow: controller_info -> list_tags (filter/program) -> read_tags. get_data_type
 lists a type's members; read_struct expands AOI/axis/module structs that the
 controller refuses to read whole (read_tags falls back to this automatically). Run
-refresh_tag_list after a download or online edit. Writes are disabled unless the
+refresh_tag_list after a download or online edit.
+
+sample_tags captures changes for a few seconds. start_logger records tags to a JSONL
+file in the background (stop_logger, list_loggers); analyze with
+get_logger_summary rather than raw get_logger_data, and use export_logger_csv for a
+human-readable CSV. Writes are disabled unless the
 server is started with writes enabled.
 """
 
@@ -112,7 +117,7 @@ def config_from_args(args: argparse.Namespace) -> Config:
     )
 
 
-def create_server(config: Config):
+def create_server(config: Config, registry=None):
     """Build the MCP server with tools registered."""
     from mcp.server.mcpserver import MCPServer
 
@@ -121,10 +126,17 @@ def create_server(config: Config):
 
     manager = ConnectionManager(config)
     server = MCPServer(name=SERVER_NAME, instructions=INSTRUCTIONS)
-    register_tools(server, manager, config)
+    register_tools(server, manager, config, registry)
     return server
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
-    create_server(config_from_args(args)).run(transport=args.transport)
+    from logix_tag_mcp.logger import LoggerRegistry
+
+    config = config_from_args(args)
+    registry = LoggerRegistry(config)
+    try:
+        create_server(config, registry).run(transport=args.transport)
+    finally:
+        registry.stop_all("shutdown")
