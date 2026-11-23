@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from pycomm3 import CommError, LogixDriver
+from pycomm3 import CommError, LogixDriver, PycommError
 
 from logix_tag_mcp.config import Config
 
@@ -82,6 +82,18 @@ class ConnectionManager:
             driver = self._factory(host, self.config.timeout)
             try:
                 ok = driver.open()
+            except CommError:
+                _safe_close(driver)
+                raise
+            except PycommError as exc:
+                # Reached something, but it didn't answer like a Logix controller
+                # (e.g. wrong backplane slot in the route).
+                _safe_close(driver)
+                raise LogixTagError(
+                    f"Connected to {host!r}, but it did not respond as a Logix "
+                    f"controller ({exc}). Check the slot/route, e.g. "
+                    f"'192.168.1.10/1' for slot 1."
+                ) from exc
             except Exception:
                 _safe_close(driver)
                 raise
@@ -98,19 +110,29 @@ class ConnectionManager:
             entry.driver = None
 
     def run(self, host: str | None, fn: Callable[[Any], T]) -> T:
-        """Run ``fn(driver)`` under the host lock, reconnecting once on comm failure."""
+        """Run ``fn(driver)`` under the host lock.
+
+        A cached connection that fails is dropped and retried once with a fresh one
+        (it may just be stale). A fresh connection that fails is not retried, so an
+        unreachable controller costs one timeout per call, not two.
+        """
         host = self.resolve_host(host)
         entry = self._entry(host)
         last: Exception | None = None
         with entry.lock:
             for _attempt in range(2):
+                was_cached = entry.driver is not None
                 try:
                     return fn(self._open(entry, host))
                 except (CommError, OSError) as exc:
                     last = exc
                     self._drop(entry)
+                    if not was_cached:
+                        break
         raise LogixTagError(
-            f"Communication with controller {host!r} failed: {last}"
+            f"Communication with controller {host!r} failed: {last}. Check that the "
+            f"controller is powered, reachable on the network and that the host/slot "
+            f"is correct (timeout {self.config.timeout:g} s)."
         ) from last
 
     def refresh(self, host: str | None) -> int:

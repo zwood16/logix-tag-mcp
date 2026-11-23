@@ -47,6 +47,19 @@ def test_error_after_retry_includes_host(manager, drivers):
 
     with pytest.raises(LogixTagError, match="10.0.0.1"):
         manager.run(None, always_fail)
+    # A fresh connection that fails is not retried.
+    assert len(drivers) == 1
+
+
+def test_stale_cached_connection_retried_once(manager, drivers):
+    manager.run(None, lambda d: None)
+
+    def always_fail(driver):
+        raise CommError("down")
+
+    with pytest.raises(LogixTagError, match="reachable"):
+        manager.run(None, always_fail)
+    # Cached driver failed, one fresh retry also failed.
     assert len(drivers) == 2
 
 
@@ -54,3 +67,23 @@ def test_refresh(manager, drivers):
     out = refresh_tag_list(manager)
     assert drivers[0].refreshed == 1
     assert out["tag_count"] == len(drivers[0].tags)
+
+
+def test_open_response_error_becomes_clear_error():
+    from pycomm3 import ResponseError
+
+    from logix_tag_mcp.config import Config
+    from logix_tag_mcp.connection import ConnectionManager
+
+    class BadSlot:
+        def open(self):
+            raise ResponseError("failed to get the plc name")
+
+        def close(self):
+            pass
+
+    mgr = ConnectionManager(
+        Config(host="10.0.0.1"), driver_factory=lambda host, timeout: BadSlot()
+    )
+    with pytest.raises(LogixTagError, match="slot"):
+        mgr.run(None, lambda d: None)

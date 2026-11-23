@@ -38,3 +38,6 @@ select = [
     "B",   # flake8-bugbear (catches common bugs and gotchas)
     "SIM", # flake8-simplify (suggests cleaner, more elegant code)
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -25,7 +25,7 @@ def test_controller_info(manager):
 def test_list_hidden_excluded(manager):
     out = list_tags(manager)
     assert not any(n.startswith(("__", "Cxn:")) for n in names(out))
-    assert out["total"] == 10
+    assert out["total"] == 17
 
 
 def test_list_entry_shape(manager):
@@ -50,7 +50,7 @@ def test_list_entry_shape(manager):
 
 
 def test_list_filters(manager):
-    assert names(list_tags(manager, filter="motor")) == ["Motor1_Run"]
+    assert names(list_tags(manager, filter="motor1_r")) == ["Motor1_Run"]
     assert names(list_tags(manager, filter="Program:*.Shared")) == [
         "Program:MainProgram.Shared"
     ]
@@ -73,9 +73,9 @@ def test_list_filters(manager):
 
 def test_list_pagination(manager):
     p1 = list_tags(manager, limit=4)
-    assert len(p1["tags"]) == 4 and p1["next_offset"] == 4 and p1["total"] == 10
-    p3 = list_tags(manager, offset=8, limit=4)
-    assert len(p3["tags"]) == 2 and "next_offset" not in p3
+    assert len(p1["tags"]) == 4 and p1["next_offset"] == 4 and p1["total"] == 17
+    p3 = list_tags(manager, offset=14, limit=4)
+    assert len(p3["tags"]) == 3 and "next_offset" not in p3
     assert list_tags(manager, limit=999999)["limit"] == 1000
 
 
@@ -117,14 +117,16 @@ def test_read_too_many(manager):
         read_tags(manager, [])
 
 
-def test_server_registers_four_tools():
+def test_server_registers_tools():
     import anyio
 
     server = create_server(Config(host="x"))
     tools = anyio.run(server.list_tools)
     assert sorted(t.name for t in tools) == [
         "controller_info",
+        "get_data_type",
         "list_tags",
+        "read_struct",
         "read_tags",
         "refresh_tag_list",
     ]

@@ -6,6 +6,7 @@ by ``bind_manager``).
 
 from __future__ import annotations
 
+import difflib
 import fnmatch
 import functools
 import inspect
@@ -17,7 +18,6 @@ from typing import Any, get_type_hints
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pycomm3 import PycommError
 
 from logix_tag_mcp.config import Config
 from logix_tag_mcp.connection import ConnectionManager, LogixTagError
@@ -28,6 +28,17 @@ from logix_tag_mcp.names import (
     resolve,
     split_base,
     suggest,
+)
+from logix_tag_mcp.structs import (
+    MAX_DEPTH,
+    array_read_name,
+    describe_type,
+    expand_members,
+    matches_any,
+    members_of,
+    present_tag,
+    read_many,
+    type_at,
 )
 from logix_tag_mcp.values import to_jsonable
 
@@ -175,7 +186,7 @@ def list_tags(
                 continue
             if not include_module_io and _is_module_io(full):
                 continue
-            if want_type and str(tag.get("data_type_name", "")).lower() != want_type:
+            if want_type and str(present_tag(tag)[0]).lower() != want_type:
                 continue
             bare = bare_name(full)
             if filter:
@@ -187,12 +198,12 @@ def list_tags(
                         continue
                 elif needle not in full.lower():
                     continue
-            dims = [d for d in (tag.get("dimensions") or []) if d]
+            dtype, dims = present_tag(tag)
             entry = _compact(
                 {
                     "tag": full,
                     "name": bare,
-                    "data_type": tag.get("data_type_name"),
+                    "data_type": dtype,
                     "dimensions": dims or None,
                     "tag_type": tag.get("tag_type"),
                     "external_access": tag.get("external_access"),
@@ -225,10 +236,16 @@ def read_tags(
     `Program:MainProgram.Timer1.DN` (program tag first, then controller tag). Already
     qualified names (`Program:MainProgram.Timer1`, `Local:1:I.Pt00.Data`) pass through.
     Members (`Tag.Member`), bits (`Tag.5`) and array elements (`Tag[3]`) work.
-    Arrays: `Tag{10}` reads 10 elements from 0, `Tag[4]{10}` from index 4.
-    Each tag succeeds or fails independently; check `error` per entry. Whole
-    structs read as dicts; some types (AOI instances, axes, module I/O roots) are
-    refused by the controller, so read their members instead.
+    Arrays: a bare array name reads the whole array (capped at 1000 elements; the
+    entry then has truncated=true and total_elements). `Tag{10}` reads 10 elements
+    from 0, `Tag[4]{10}` from index 4. A BOOL array (declared BOOL[32], stored as
+    DWORD) reads as a list of bits; `Tag[5]` is bit 5.
+    Each tag succeeds or fails independently; check `error` per entry. Whole structs
+    read as dicts. Some types (AOI instances, axes, module I/O roots like
+    `Local:1:I`) are refused by the controller with "Permission denied"; those are
+    re-read automatically member by member (method="members", with member_errors
+    for unreadable members and readable/total counts). Use read_struct for deeper
+    expansion.
 
     Args:
         manager: Connection manager.
@@ -238,8 +255,8 @@ def read_tags(
 
     Returns:
         List, in request order, of {tag (as given), resolved (only if different),
-        value, data_type, error, suggestions (not-found only), hint}. Null keys
-        are omitted.
+        value, data_type, error, suggestions (not-found only), hint, method,
+        member_errors, readable, total, truncated}. Null keys are omitted.
     """
     if not tags:
         raise LogixTagError("`tags` must be a non-empty list of tag names.")
@@ -248,65 +265,195 @@ def read_tags(
             f"Too many tags in one call ({len(tags)}); the limit is {MAX_READ_TAGS}. "
             "Split the request."
         )
+    return manager.run(host, lambda driver: _read_entries(driver, tags, program))
 
-    def _read(driver: Any) -> list[dict[str, Any]]:
+
+def _read_entries(
+    driver: Any, tags: list[str], program: str | None
+) -> list[dict[str, Any]]:
+    known = driver.tags
+    resolved = [resolve(t, program, known) for t in tags]
+    names: list[str] = []
+    extra: list[dict[str, Any]] = []
+    for full in resolved:
+        info = type_at(full, known)
+        meta: dict[str, Any] = {"info": info}
+        if info and info["count"]:
+            name, total = array_read_name(full, info["count"])
+            meta["total"] = total
+            names.append(name)
+        else:
+            names.append(full)
+        extra.append(meta)
+    raw = read_many(driver, names)
+    out: list[dict[str, Any]] = []
+    fallback: list[int] = []
+    for idx, (given, full, res) in enumerate(zip(tags, resolved, raw, strict=True)):
+        error = res.error
+        entry: dict[str, Any] = {"tag": given}
+        if full != given:
+            entry["resolved"] = full
+        info = extra[idx]["info"]
+        if error:
+            entry["error"] = str(error)
+            if "doesn't exist" in str(error).lower():
+                found = suggest(given, known)
+                if found:
+                    entry["suggestions"] = found
+                entry["hint"] = NOT_FOUND_HINT
+            base, _ = split_base(full)
+            tinfo = known.get(base)
+            if tinfo is not None and _no_access(tinfo.get("external_access")):
+                entry["hint"] = (
+                    "This tag's External Access is None, so it is not "
+                    "readable over the network."
+                )
+            if (
+                "permission denied" in str(error).lower()
+                and info
+                and info["type"] is not None
+                and not info["count"]
+            ):
+                fallback.append(idx)
+        else:
+            entry["value"] = to_jsonable(res.value)
+            if extra[idx].get("total"):
+                entry["truncated"] = True
+                entry["total_elements"] = extra[idx]["total"]
+        dtype = res.type or (info["data_type"] if info and error is None else None)
+        if dtype:
+            entry["data_type"] = dtype
+        out.append(entry)
+    if fallback:
+        expanded = expand_members(
+            driver,
+            [(resolved[i], extra[i]["info"]["type"]) for i in fallback],
+            1,
+        )
+        for i, result in zip(fallback, expanded, strict=True):
+            for key in ("error", "hint", "suggestions"):
+                out[i].pop(key, None)
+            out[i]["data_type"] = extra[i]["info"]["data_type"]
+            out[i].update(_members_payload(result))
+    return out
+
+
+def _members_payload(result: dict[str, Any]) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "method": "members",
+        "value": to_jsonable(result["value"]),
+    }
+    if result["member_errors"]:
+        payload["member_errors"] = result["member_errors"]
+    if result["truncated"]:
+        payload["truncated"] = result["truncated"]
+    payload["readable"] = result["readable"]
+    payload["total"] = result["total"]
+    return payload
+
+
+def read_struct(
+    manager: ConnectionManager,
+    tag: str,
+    program: str | None = None,
+    depth: int = 1,
+    members: list[str] | None = None,
+    host: str | None = None,
+) -> dict[str, Any]:
+    """Read a struct tag, expanding it member by member if it can't be read whole.
+
+    Tries a whole read first (works for plain UDTs and TIMERs: method="whole").
+    AOI instances, axes and module I/O roots are refused by the controller, so they
+    are expanded: every non-hidden member is read in batched requests
+    (method="members"). Members that can't be read (AOI local tags, module `Pad`)
+    are listed in member_errors. With depth > 1, struct members that also can't be
+    read whole are expanded again (nested dicts; nested error keys are dotted).
+    Large types are big: an axis has ~850 members (~34k characters of output), so
+    for big types call get_data_type first and/or pass `members` to select a few.
+    If `tag` is not a struct it is read normally.
+
+    Args:
+        manager: Connection manager.
+        tag: Tag name, bare (with `program`) or full, e.g. `Local:1:I`.
+        program: Program scope used to resolve a bare name (case-insensitive).
+        depth: Member nesting depth to expand on failure (1-3, default 1).
+        members: Case-insensitive glob patterns for top-level member names, e.g.
+            ["*Position*", "*Fault*"]. Only matching members are read/returned
+            (`total` counts only those). Nested levels are not filtered.
+        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
+
+    Returns:
+        {tag, resolved (if different), data_type, method, value} plus, for
+        method="members", member_errors, readable and total.
+    """
+    depth = max(1, min(int(depth), MAX_DEPTH))
+
+    def _run(driver: Any) -> dict[str, Any]:
         known = driver.tags
-        resolved = [resolve(t, program, known) for t in tags]
-        try:
-            raw = driver.read(*resolved)
-        except PycommError as exc:
-            if _is_comm_error(exc):
-                raise
-            raw = [_read_one(driver, name) for name in resolved]
-        if not isinstance(raw, list):
-            raw = [raw]
-        out: list[dict[str, Any]] = []
-        for given, full, res in zip(tags, resolved, raw, strict=True):
-            error = res.error
-            entry: dict[str, Any] = {"tag": given}
-            if full != given:
-                entry["resolved"] = full
-            if error:
-                entry["error"] = str(error)
-                if "doesn't exist" in str(error).lower():
-                    found = suggest(given, known)
-                    if found:
-                        entry["suggestions"] = found
-                    entry["hint"] = NOT_FOUND_HINT
-                base, _ = split_base(full)
-                info = known.get(base)
-                if info is not None and _no_access(info.get("external_access")):
-                    entry["hint"] = (
-                        "This tag's External Access is None, so it is not "
-                        "readable over the network."
-                    )
-            else:
-                entry["value"] = to_jsonable(res.value)
-            if res.type:
-                entry["data_type"] = res.type
-            out.append(entry)
+        full = resolve(tag, program, known)
+        info = type_at(full, known)
+        if info is None or info["type"] is None or info["count"]:
+            return _read_entries(driver, [tag], program)[0]
+        if members is not None and not members_of(info["type"], members):
+            names = [n for n, _ in members_of(info["type"])]
+            shown = ", ".join(names[:20]) + (", ..." if len(names) > 20 else "")
+            raise LogixTagError(
+                f"No member of {info['data_type']} matches {members}. Members "
+                f"({len(names)}): {shown}. Use get_data_type for the full list."
+            )
+        res = read_many(driver, [full])[0]
+        out: dict[str, Any] = {"tag": tag}
+        if full != tag:
+            out["resolved"] = full
+        out["data_type"] = info["data_type"]
+        if not res.error:
+            out["method"] = "whole"
+            value = res.value
+            if members is not None and isinstance(value, dict):
+                value = {k: v for k, v in value.items() if matches_any(k, members)}
+            out["value"] = to_jsonable(value)
+            return out
+        result = expand_members(driver, [(full, info["type"])], depth, members)[0]
+        out.update(_members_payload(result))
         return out
 
-    return manager.run(host, _read)
+    return manager.run(host, _run)
 
 
-def _is_comm_error(exc: Exception) -> bool:
-    from pycomm3 import CommError
+def get_data_type(
+    manager: ConnectionManager, name: str, host: str | None = None
+) -> dict[str, Any]:
+    """List the members of a data type (UDT, AOI, module or built-in struct).
 
-    return isinstance(exc, CommError)
+    Case-insensitive lookup in the controller's uploaded data types. BOOL arrays
+    declared as BOOL[n] are shown as BOOL with dimensions [32*k]. Hidden members
+    (`__*`) are omitted. Note for AOIs: the type lists all members, but local tags
+    may not be readable online; only parameters with External Access can be read.
 
+    Args:
+        manager: Connection manager.
+        name: Data type name, e.g. `TIMER`.
+        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
 
-def _read_one(driver: Any, name: str) -> Any:
-    """Read a single tag, turning pycomm3 exceptions into an error result."""
-    from pycomm3 import Tag
+    Returns:
+        {name, members: [{name, data_type, dimensions (arrays only), bit (packed
+        BOOLs only)}], member_count}. Unknown names raise an error with suggestions.
+    """
 
-    try:
-        res = driver.read(name)
-    except PycommError as exc:
-        if _is_comm_error(exc):
-            raise
-        return Tag(name, None, None, str(exc))
-    return res[0] if isinstance(res, list) else res
+    def _get(driver: Any) -> dict[str, Any]:
+        types = driver.data_types
+        wanted = name.strip().lower()
+        for key, tdict in types.items():
+            if key.lower() == wanted:
+                return describe_type(tdict)
+        close = difflib.get_close_matches(name.strip(), list(types), n=5, cutoff=0.5)
+        close += [k for k in types if wanted in k.lower() and k not in close][
+            : 5 - len(close)
+        ]
+        hint = f" Close matches: {', '.join(close)}." if close else ""
+        raise LogixTagError(f"Data type {name!r} not found.{hint}")
+
+    return to_jsonable(manager.run(host, _get))
 
 
 def refresh_tag_list(
@@ -331,6 +478,8 @@ TOOLS: list[Callable[..., Any]] = [
     controller_info,
     list_tags,
     read_tags,
+    read_struct,
+    get_data_type,
     refresh_tag_list,
 ]
 

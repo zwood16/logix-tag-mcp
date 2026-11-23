@@ -32,7 +32,9 @@ l5x-mcp shows program tags and routine operands as bare names plus a program. Pa
 those bare names to read_tags together with `program` and they are resolved to the
 online name (Program:NAME.tag). list_tags returns full names usable directly.
 
-Workflow: controller_info -> list_tags (filter/program) -> read_tags. Run
+Workflow: controller_info -> list_tags (filter/program) -> read_tags. get_data_type
+lists a type's members; read_struct expands AOI/axis/module structs that the
+controller refuses to read whole (read_tags falls back to this automatically). Run
 refresh_tag_list after a download or online edit. Writes are disabled unless the
 server is started with writes enabled.
 """

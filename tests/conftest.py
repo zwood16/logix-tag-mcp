@@ -47,10 +47,84 @@ def default_tags():
     return {t["tag_name"]: t for t in tags}
 
 
+def _member(name, dtype="DINT", array=0, bit=None, tdict=None):
+    info = {
+        "tag_type": "struct" if tdict else "atomic",
+        "data_type_name": dtype,
+        "array": array,
+    }
+    if bit is not None:
+        info["bit"] = bit
+    if tdict:
+        info["data_type"] = tdict
+    return name, info
+
+
+def _tdict(name, *members):
+    return {
+        "name": name,
+        "attributes": [m[0] for m in members if not m[0].startswith("__")],
+        "internal_tags": dict(members),
+    }
+
+
+def default_data_types():
+    limits = _tdict("Limits", _member("Lo", "REAL"), _member("Hi", "REAL"))
+    recipe = _tdict(
+        "Recipe",
+        _member("Count"),
+        _member("Limits", "Limits", tdict=limits),
+        _member("Steps", "DINT", array=3),
+        _member("Flags", "DWORD", array=1),
+    )
+    point = _tdict(
+        "PointIn", _member("Data", "BOOL", bit=0), _member("Fault", "BOOL", bit=1)
+    )
+    motor = _tdict(
+        "MotorAOI",
+        _member("Cmd"),
+        _member("Status"),
+        _member("__BitHost00", "SINT"),
+        _member("Local1"),
+    )
+    module = _tdict(
+        "ModuleIn",
+        _member("Fault"),
+        _member("Pt00", "PointIn", tdict=point),
+        _member("Pad", "SINT"),
+    )
+    return {t["name"]: t for t in (limits, recipe, point, motor, module)}
+
+
+def struct_tags(types):
+    return [
+        make_tag("Recipe1", "Recipe", tag_type="struct")
+        | {"data_type": types["Recipe"]},
+        make_tag("Recipes", "Recipe", dims=[4, 0, 0], tag_type="struct")
+        | {"data_type": types["Recipe"]},
+        make_tag("Motor1", "MotorAOI", tag_type="struct")
+        | {"data_type": types["MotorAOI"]},
+        make_tag("Local:2:I", "ModuleIn", tag_type="struct")
+        | {"data_type": types["ModuleIn"]},
+        make_tag("Bits", "DWORD", dims=[2, 0, 0]),
+        make_tag("Matrix", "DINT", dims=[3, 4, 0]),
+        make_tag("BigArr", "DINT", dims=[1500, 0, 0]),
+    ]
+
+
 class FakeDriver:
     def __init__(self, host="fake", tags=None):
         self.host = host
-        self.tags = tags if tags is not None else default_tags()
+        self.data_types = default_data_types()
+        if tags is None:
+            tags = default_tags()
+            tags.update({t["tag_name"]: t for t in struct_tags(self.data_types)})
+        self.tags = tags
+        self.denied = {"Motor1", "Local:2:I", "Local:2:I.Pt00"}
+        self.errors = {
+            "Motor1.Local1": "Path destination unknown",
+            "Local:2:I.Pad": "Path destination unknown",
+        }
         self.info = {
             "name": "TestPLC",
             "product_name": "1756-L83E ",
@@ -72,6 +146,15 @@ class FakeDriver:
             "Program:MainProgram.Timer1.DN": False,
             "Program:MainProgram.Alias1": True,
             "Program:Other.Step": 7,
+            "Recipe1": {"Count": 1, "Limits": {"Lo": 0.0, "Hi": 9.5}},
+            "Recipe1.Count": 1,
+            "Motor1.Cmd": 11,
+            "Motor1.Status": 22,
+            "Local:2:I.Fault": 0,
+            "Local:2:I.Pt00.Data": True,
+            "Local:2:I.Pt00.Fault": False,
+            "Recipe1.Steps": [4, 5, 6],
+            "Recipe1.Flags": [False] * 32,
         }
         self.opened = False
         self.closed = 0
@@ -107,15 +190,31 @@ class FakeDriver:
         self.read_calls.append(names)
         if self.fail_next:
             raise self.fail_next.pop(0)
-        out = []
-        for n in names:
-            if n in self.values:
-                out.append(Tag(n, self.values[n], "DINT", None))
-            elif n.split(".")[0] in self.tags and n.split(".")[0] in ("Hidden_Tag",):
-                out.append(Tag(n, None, None, "Tag not externally accessible"))
-            else:
-                out.append(Tag(n, None, None, f"Tag doesn't exist - {n}"))
+        out = [self._read_one(n) for n in names]
         return out[0] if len(out) == 1 else out
+
+    def _read_one(self, name):
+        if name in self.denied:
+            return Tag(name, None, None, "Permission denied")
+        if name in self.errors:
+            return Tag(name, None, None, self.errors[name])
+        base = name
+        count = None
+        if name.endswith("}"):
+            base, _, n = name[:-1].rpartition("{")
+            count = int(n)
+        root = base.split(".")[0].split("[")[0]
+        if root.lower().startswith("program:"):
+            root = ".".join(base.split(".")[:2]).split("[")[0]
+        if count is not None:
+            return Tag(name, self.values.get(base, [0] * count), "DINT[]", None)
+        if base in self.values:
+            return Tag(name, self.values[base], "DINT", None)
+        if root in self.tags and root == "Hidden_Tag":
+            return Tag(name, None, None, "Tag not externally accessible")
+        if root in self.tags and base != root:
+            return Tag(name, 0, "DINT", None)
+        return Tag(name, None, None, f"Tag doesn't exist - {name}")
 
 
 @pytest.fixture
