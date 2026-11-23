@@ -1,0 +1,132 @@
+import json
+
+from logix_tag_mcp import create_server
+from logix_tag_mcp.config import Config
+from logix_tag_mcp.tools import controller_info, list_tags, read_tags
+
+
+def names(result):
+    return [t["tag"] for t in result["tags"]]
+
+
+def test_controller_info(manager):
+    info = controller_info(manager)
+    assert info["name"] == "TestPLC"
+    assert info["revision"] == "36.11"
+    assert info["programs"] == ["MainProgram", "Other"]
+    assert info["time"] == {
+        "controller_clock": "1970-01-01T00:00:00.000123",
+        "microseconds": 123,
+    }
+    assert "local time" in info["time_note"]
+    json.dumps(info)
+
+
+def test_list_hidden_excluded(manager):
+    out = list_tags(manager)
+    assert not any(n.startswith(("__", "Cxn:")) for n in names(out))
+    assert out["total"] == 10
+
+
+def test_list_entry_shape(manager):
+    out = list_tags(manager, filter="Parts")
+    assert out["tags"] == [
+        {
+            "tag": "Parts",
+            "name": "Parts",
+            "data_type": "DINT",
+            "dimensions": [10],
+            "tag_type": "atomic",
+            "external_access": "Read/Write",
+            "program": None,
+        }
+    ]
+    prog = list_tags(manager, filter="alias1")["tags"][0]
+    assert (
+        prog["program"] == "MainProgram"
+        and prog["name"] == "Alias1"
+        and prog["alias"] is True
+    )
+
+
+def test_list_filters(manager):
+    assert names(list_tags(manager, filter="motor")) == ["Motor1_Run"]
+    assert names(list_tags(manager, filter="Program:*.Shared")) == [
+        "Program:MainProgram.Shared"
+    ]
+    assert names(list_tags(manager, filter="Shared*")) == [
+        "Program:MainProgram.Shared",
+        "Shared",
+    ]
+    assert names(list_tags(manager, program="other")) == ["Program:Other.Step"]
+    assert all(
+        ":" not in n
+        for n in names(
+            list_tags(manager, program="controller", include_module_io=False)
+        )
+    )
+    assert "Local:1:I" not in names(list_tags(manager, include_module_io=False))
+    assert names(list_tags(manager, data_type="timer")) == [
+        "Program:MainProgram.Timer1"
+    ]
+
+
+def test_list_pagination(manager):
+    p1 = list_tags(manager, limit=4)
+    assert len(p1["tags"]) == 4 and p1["next_offset"] == 4 and p1["total"] == 10
+    p3 = list_tags(manager, offset=8, limit=4)
+    assert len(p3["tags"]) == 2 and "next_offset" not in p3
+    assert list_tags(manager, limit=999999)["limit"] == 1000
+
+
+def test_read_resolves_and_reports(manager):
+    out = read_tags(manager, ["Timer1", "Timer1.DN", "Shared"], program="mainprogram")
+    assert out[0] == {
+        "tag": "Timer1",
+        "resolved": "Program:MainProgram.Timer1",
+        "value": {"PRE": 100, "ACC": 5, "EN": False},
+        "data_type": "DINT",
+    }
+    assert out[1]["resolved"] == "Program:MainProgram.Timer1.DN"
+    assert out[2]["value"] == 2
+    assert "error" not in out[0]
+
+
+def test_read_partial_failure_with_suggestions(manager):
+    out = read_tags(manager, ["Motor1_Run", "Motor1_Rn"])
+    assert out[0]["value"] is True
+    assert "doesn't exist" in out[1]["error"]
+    assert "value" not in out[1]
+    assert "Motor1_Run" in out[1]["suggestions"]
+
+
+def test_read_external_access_hint(manager):
+    out = read_tags(manager, ["Hidden_Tag"])
+    assert "error" in out[0]
+    assert "External Access" in out[0]["hint"]
+
+
+def test_read_too_many(manager):
+    import pytest
+
+    from logix_tag_mcp.connection import LogixTagError
+
+    with pytest.raises(LogixTagError, match="Too many"):
+        read_tags(manager, ["a"] * 501)
+    with pytest.raises(LogixTagError):
+        read_tags(manager, [])
+
+
+def test_server_registers_four_tools():
+    import anyio
+
+    server = create_server(Config(host="x"))
+    tools = anyio.run(server.list_tools)
+    assert sorted(t.name for t in tools) == [
+        "controller_info",
+        "list_tags",
+        "read_tags",
+        "refresh_tag_list",
+    ]
+    schema = next(t for t in tools if t.name == "read_tags").input_schema
+    assert "manager" not in schema["properties"]

@@ -1,3 +1,10 @@
+# project specific
+excluded_tests/
+exlcuded_tests/
+/scratch
+
+
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

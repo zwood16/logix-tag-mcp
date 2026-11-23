@@ -1,0 +1,56 @@
+import pytest
+from pycomm3 import CommError
+
+from logix_tag_mcp.connection import LogixTagError
+from logix_tag_mcp.tools import read_tags, refresh_tag_list
+
+
+def test_missing_host(make_manager):
+    mgr = make_manager()
+    with pytest.raises(LogixTagError, match="No controller host"):
+        mgr.resolve_host(None)
+
+
+def test_default_and_explicit_host(make_manager):
+    mgr = make_manager(host="10.0.0.1")
+    assert mgr.resolve_host(None) == "10.0.0.1"
+    assert mgr.resolve_host("10.0.0.9/1") == "10.0.0.9/1"
+
+
+def test_allowlist(make_manager):
+    mgr = make_manager(host="10.0.0.1", allowed_hosts=("10.0.0.1", "10.0.0.2/1"))
+    assert mgr.resolve_host("10.0.0.2/1") == "10.0.0.2/1"
+    with pytest.raises(LogixTagError, match="not allowed"):
+        mgr.resolve_host("10.0.0.3")
+
+
+def test_driver_cached_per_host(make_manager, drivers):
+    mgr = make_manager(host="a")
+    mgr.run(None, lambda d: d.host)
+    mgr.run(None, lambda d: d.host)
+    mgr.run("b", lambda d: d.host)
+    assert [d.host for d in drivers] == ["a", "b"]
+
+
+def test_reconnect_once_on_comm_error(manager, drivers):
+    manager.run(None, lambda d: None)
+    drivers[0].fail_next.append(CommError("boom"))
+    result = read_tags(manager, ["Motor1_Run"])
+    assert result[0]["value"] is True
+    assert len(drivers) == 2
+    assert drivers[0].closed == 1
+
+
+def test_error_after_retry_includes_host(manager, drivers):
+    def always_fail(driver):
+        raise CommError("down")
+
+    with pytest.raises(LogixTagError, match="10.0.0.1"):
+        manager.run(None, always_fail)
+    assert len(drivers) == 2
+
+
+def test_refresh(manager, drivers):
+    out = refresh_tag_list(manager)
+    assert drivers[0].refreshed == 1
+    assert out["tag_count"] == len(drivers[0].tags)

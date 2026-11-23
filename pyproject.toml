@@ -1,0 +1,40 @@
+[project]
+name = "logix-tag-mcp"
+version = "0.1.0"
+description = "Tools for monitoring online PLC tags using pylogix"
+readme = "README.md"
+authors = [
+    { name = "Zac Wood", email = "zwood@a-i-corp.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "mcp[cli]>=2.3.0",
+    "pycomm3>=1.2.16",
+]
+
+[project.scripts]
+logix-tag-mcp = "logix_tag_mcp:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+# The rule categories to enable.
+select = [
+    "E",   # pycodestyle (catches formatting-adjacent errors)
+    "F",   # Pyflakes (catches logical errors, like unused variables)
+    "I",   # isort (automatically sorts your imports)
+    "UP",  # pyupgrade (suggests modern syntax upgrades)
+    "B",   # flake8-bugbear (catches common bugs and gotchas)
+    "SIM", # flake8-simplify (suggests cleaner, more elegant code)
+]
