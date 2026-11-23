@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from collections.abc import Sequence
 
 from logix_tag_mcp.config import (
@@ -43,6 +44,13 @@ get_logger_summary rather than raw get_logger_data, and use export_logger_csv fo
 human-readable CSV. Writes are disabled unless the
 server is started with writes enabled.
 """
+
+
+WRITES_ENABLED_NOTE = (
+    "Writes are ENABLED: write_tag changes live equipment (single atomic values "
+    "only). Use it only when the user explicitly asks, read first and pass "
+    "expected_current. Every attempt is audited in writes.jsonl."
+)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -125,7 +133,13 @@ def create_server(config: Config, registry=None):
     from logix_tag_mcp.tools import register_tools
 
     manager = ConnectionManager(config)
-    server = MCPServer(name=SERVER_NAME, instructions=INSTRUCTIONS)
+    instructions = INSTRUCTIONS
+    if config.enable_writes:
+        instructions = instructions.replace(
+            "Writes are disabled unless the\nserver is started with writes enabled.",
+            WRITES_ENABLED_NOTE,
+        )
+    server = MCPServer(name=SERVER_NAME, instructions=instructions)
     register_tools(server, manager, config, registry)
     return server
 
@@ -135,6 +149,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     from logix_tag_mcp.logger import LoggerRegistry
 
     config = config_from_args(args)
+    if config.enable_writes:
+        allowlist = ", ".join(config.write_allowlist) or "no allowlist"
+        print(
+            f"logix-tag-mcp: WRITES ENABLED (write_tag changes live equipment); "
+            f"write allowlist: {allowlist}",
+            file=sys.stderr,
+            flush=True,
+        )
     registry = LoggerRegistry(config)
     try:
         create_server(config, registry).run(transport=args.transport)

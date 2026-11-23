@@ -109,12 +109,25 @@ class ConnectionManager:
             _safe_close(entry.driver)
             entry.driver = None
 
-    def run(self, host: str | None, fn: Callable[[Any], T]) -> T:
+    def run(self, host: str | None, fn: Callable[[Any], T], retry: bool = True) -> T:
         """Run ``fn(driver)`` under the host lock.
 
         A cached connection that fails is dropped and retried once with a fresh one
         (it may just be stale). A fresh connection that fails is not retried, so an
-        unreachable controller costs one timeout per call, not two.
+        unreachable controller costs one timeout per call, not two. With
+        ``retry=False`` a failure drops the driver and raises immediately, which is
+        required for writes (the first attempt may have been applied).
+
+        Args:
+            host: Controller address, or None for the configured default.
+            fn: Callable taking the driver.
+            retry: Whether to retry once on a stale cached connection.
+
+        Returns:
+            Whatever ``fn`` returns.
+
+        Raises:
+            LogixTagError: On a bad host or a communication failure.
         """
         host = self.resolve_host(host)
         entry = self._entry(host)
@@ -127,7 +140,7 @@ class ConnectionManager:
                 except (CommError, OSError) as exc:
                     last = exc
                     self._drop(entry)
-                    if not was_cached:
+                    if not was_cached or not retry:
                         break
         raise LogixTagError(
             f"Communication with controller {host!r} failed: {last}. Check that the "

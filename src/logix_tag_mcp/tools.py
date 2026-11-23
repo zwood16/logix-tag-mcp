@@ -49,6 +49,7 @@ from logix_tag_mcp.structs import (
     type_at,
 )
 from logix_tag_mcp.values import to_jsonable
+from logix_tag_mcp.writes import write_tag
 
 MAX_LIST_LIMIT = 1000
 NOT_FOUND_HINT = (
@@ -684,6 +685,14 @@ _LOCAL_WRITE = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False, openWorldHint=True
 )
 
+# Changes live controller state; only registered when writes are enabled.
+_PLC_WRITE = ToolAnnotations(
+    readOnlyHint=False,
+    destructiveHint=True,
+    idempotentHint=False,
+    openWorldHint=True,
+)
+
 REGISTRY_READ_TOOLS: list[Callable[..., Any]] = [
     list_loggers,
     get_logger_data,
@@ -751,9 +760,15 @@ def register_tools(
     config: Config,
     registry: LoggerRegistry | None = None,
 ) -> None:
-    """Register the read tools and the sampling/logger tools.
+    """Register the read, sampling and logger tools.
 
-    Write tools (config.enable_writes) come in a later step.
+    ``write_tag`` is registered only when ``config.enable_writes`` is true.
+
+    Args:
+        server: MCP server.
+        manager: Connection manager for the read tools.
+        config: Server configuration.
+        registry: Logger registry (created from config if omitted).
     """
     registry = registry or LoggerRegistry(config)
     for fn in TOOLS:
@@ -762,3 +777,5 @@ def register_tools(
         server.add_tool(bind_manager(fn, registry), annotations=_READ_ONLY)
     for fn in REGISTRY_WRITE_TOOLS:
         server.add_tool(bind_manager(fn, registry), annotations=_LOCAL_WRITE)
+    if config.enable_writes:
+        server.add_tool(bind_manager(write_tag, manager), annotations=_PLC_WRITE)

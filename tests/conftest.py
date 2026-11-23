@@ -161,6 +161,10 @@ class FakeDriver:
         self.read_calls: list[tuple] = []
         self.fail_next: list[Exception] = []
         self.refreshed = 0
+        self.writes: list[tuple] = []
+        self.write_errors: dict[str, str] = {}
+        self.write_raises: list[Exception] = []
+        self.overwrite: dict[str, object] = {}
 
     def open(self):
         self.opened = True
@@ -192,6 +196,21 @@ class FakeDriver:
             raise self.fail_next.pop(0)
         out = [self._read_one(n) for n in names]
         return out[0] if len(out) == 1 else out
+
+    def write(self, *tags_values):
+        if len(tags_values) == 2 and isinstance(tags_values[0], str):
+            tags_values = (tuple(tags_values),)
+        results = []
+        for name, value in tags_values:
+            self.writes.append((name, value))
+            if self.write_raises:
+                raise self.write_raises.pop(0)
+            if name in self.write_errors:
+                results.append(Tag(name, None, None, self.write_errors[name]))
+                continue
+            self.values[name] = self.overwrite.get(name, value)
+            results.append(Tag(name, value, "DINT", None))
+        return results[0] if len(results) == 1 else results
 
     def _read_one(self, name):
         if name in self.denied:

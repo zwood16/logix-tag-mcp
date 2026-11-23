@@ -87,3 +87,19 @@ def test_open_response_error_becomes_clear_error():
     )
     with pytest.raises(LogixTagError, match="slot"):
         mgr.run(None, lambda d: None)
+
+
+def test_run_retry_false_does_not_retry(manager, drivers):
+    manager.run(None, lambda d: None)  # cache a driver
+    calls = []
+
+    def fail(driver):
+        calls.append(driver)
+        raise CommError("lost")
+
+    with pytest.raises(LogixTagError, match="10.0.0.1"):
+        manager.run(None, fail, retry=False)
+    assert len(calls) == 1
+    assert len(drivers) == 1 and drivers[0].closed == 1  # dropped, not reopened
+    manager.run(None, lambda d: None)
+    assert len(drivers) == 2  # next call reconnects
