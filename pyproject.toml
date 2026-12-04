@@ -3,6 +3,14 @@ name = "logix-tag-mcp"
 version = "0.1.0"
 description = "MCP server for reading (and optionally writing) live Logix controller tags"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["mcp", "logix", "plc", "rockwell", "controllogix", "compactlogix", "ethernet/ip"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Software Development",
+]
 authors = [
     { name = "Zac Wood", email = "zwood@a-i-corp.com" }
 ]
@@ -11,6 +19,10 @@ dependencies = [
     "mcp[cli]>=2.3.0",
     "pycomm3>=1.2.16",
 ]
+
+[project.urls]
+Repository = "https://github.com/zwood16/logix-tag-mcp"
+Issues = "https://github.com/zwood16/logix-tag-mcp/issues"
 
 [project.scripts]
 logix-tag-mcp = "logix_tag_mcp:main"
@@ -52,3 +64,7 @@ convention = "google"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = [
+    "integration: needs a reachable Logix controller (set LOGIX_TAG_MCP_TEST_HOST)",
+]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -11,6 +12,29 @@ from logix_tag_mcp.connection import ConnectionManager
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+TEST_HOST_ENV_VAR = "LOGIX_TAG_MCP_TEST_HOST"
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Skip `integration` tests unless a test controller is configured."""
+    if os.environ.get(TEST_HOST_ENV_VAR):
+        return
+    skip = pytest.mark.skip(reason=f"{TEST_HOST_ENV_VAR} not set (needs a real PLC)")
+    for item in items:
+        if "integration" in item.keywords:
+            item.add_marker(skip)
+
+
+@pytest.fixture
+def plc_host() -> str:
+    """Address of the real controller used by `integration` tests."""
+    host = os.environ.get(TEST_HOST_ENV_VAR)
+    if not host:
+        pytest.skip(f"{TEST_HOST_ENV_VAR} not set (needs a real PLC)")
+    return host
 
 
 def make_tag(
