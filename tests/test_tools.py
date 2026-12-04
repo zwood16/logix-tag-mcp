@@ -1,15 +1,21 @@
+from __future__ import annotations
+
 import json
+from typing import TYPE_CHECKING
 
 from logix_tag_mcp import create_server
 from logix_tag_mcp.config import Config
 from logix_tag_mcp.tools import controller_info, list_tags, read_tags
 
+if TYPE_CHECKING:
+    from logix_tag_mcp.connection import ConnectionManager
 
-def names(result):
+
+def names(result: dict[str, list[dict[str, object]]]) -> list[object]:
     return [t["tag"] for t in result["tags"]]
 
 
-def test_controller_info(manager):
+def test_controller_info(manager: ConnectionManager) -> None:
     info = controller_info(manager)
     assert info["name"] == "TestPLC"
     assert info["revision"] == "36.11"
@@ -22,13 +28,13 @@ def test_controller_info(manager):
     json.dumps(info)
 
 
-def test_list_hidden_excluded(manager):
+def test_list_hidden_excluded(manager: ConnectionManager) -> None:
     out = list_tags(manager)
     assert not any(n.startswith(("__", "Cxn:")) for n in names(out))
     assert out["total"] == 17
 
 
-def test_list_entry_shape(manager):
+def test_list_entry_shape(manager: ConnectionManager) -> None:
     out = list_tags(manager, filter="Parts")
     assert out["tags"] == [
         {
@@ -49,7 +55,7 @@ def test_list_entry_shape(manager):
     )
 
 
-def test_list_filters(manager):
+def test_list_filters(manager: ConnectionManager) -> None:
     assert names(list_tags(manager, filter="motor1_r")) == ["Motor1_Run"]
     assert names(list_tags(manager, filter="Program:*.Shared")) == [
         "Program:MainProgram.Shared"
@@ -71,7 +77,7 @@ def test_list_filters(manager):
     ]
 
 
-def test_list_pagination(manager):
+def test_list_pagination(manager: ConnectionManager) -> None:
     p1 = list_tags(manager, limit=4)
     assert len(p1["tags"]) == 4 and p1["next_offset"] == 4 and p1["total"] == 17
     p3 = list_tags(manager, offset=14, limit=4)
@@ -79,7 +85,7 @@ def test_list_pagination(manager):
     assert list_tags(manager, limit=999999)["limit"] == 1000
 
 
-def test_read_resolves_and_reports(manager):
+def test_read_resolves_and_reports(manager: ConnectionManager) -> None:
     out = read_tags(manager, ["Timer1", "Timer1.DN", "Shared"], program="mainprogram")
     assert out[0] == {
         "tag": "Timer1",
@@ -92,7 +98,7 @@ def test_read_resolves_and_reports(manager):
     assert "error" not in out[0]
 
 
-def test_read_partial_failure_with_suggestions(manager):
+def test_read_partial_failure_with_suggestions(manager: ConnectionManager) -> None:
     out = read_tags(manager, ["Motor1_Run", "Motor1_Rn"])
     assert out[0]["value"] is True
     assert "doesn't exist" in out[1]["error"]
@@ -100,13 +106,13 @@ def test_read_partial_failure_with_suggestions(manager):
     assert "Motor1_Run" in out[1]["suggestions"]
 
 
-def test_read_external_access_hint(manager):
+def test_read_external_access_hint(manager: ConnectionManager) -> None:
     out = read_tags(manager, ["Hidden_Tag"])
     assert "error" in out[0]
     assert "External Access" in out[0]["hint"]
 
 
-def test_read_too_many(manager):
+def test_read_too_many(manager: ConnectionManager) -> None:
     import pytest
 
     from logix_tag_mcp.connection import LogixTagError
@@ -117,7 +123,7 @@ def test_read_too_many(manager):
         read_tags(manager, [])
 
 
-def test_server_registers_tools():
+def test_server_registers_tools() -> None:
     import anyio
 
     server = create_server(Config(host="x"))

@@ -8,7 +8,7 @@ import math
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pycomm3 import CommError, PycommError
 
@@ -16,6 +16,9 @@ from logix_tag_mcp.connection import ConnectionManager, LogixTagError
 from logix_tag_mcp.names import resolve, split_base
 from logix_tag_mcp.structs import read_many, type_at
 from logix_tag_mcp.values import to_jsonable
+
+if TYPE_CHECKING:
+    from pycomm3 import LogixDriver
 
 AUDIT_FILE = "writes.jsonl"
 FLOAT_REL_TOL = 1e-6
@@ -43,7 +46,9 @@ def _bad(value: Any, data_type: str, why: str) -> LogixTagError:
     return LogixTagError(f"Cannot write {value!r} to a {data_type}: {why}.")
 
 
-def coerce(value: Any, data_type: str, string_max: int | None = None) -> Any:
+def coerce(
+    value: Any, data_type: str, string_max: int | None = None
+) -> bool | int | float | str:
     """Convert a JSON value for the target Logix type.
 
     Args:
@@ -185,7 +190,7 @@ def _allowed(resolved: str, patterns: tuple[str, ...]) -> bool:
 
 
 def _prepare(
-    driver: Any,
+    driver: LogixDriver,
     manager: ConnectionManager,
     tag: str,
     value: Any,
@@ -369,7 +374,7 @@ def write_tag(
     coerced = prep["coerced"]
     result["requested"] = to_jsonable(coerced)
 
-    def _write(driver: Any) -> tuple[str | None, Any]:
+    def _write(driver: LogixDriver) -> tuple[str | None, Any]:
         try:
             res = driver.write((resolved, coerced))
         except PycommError as exc:

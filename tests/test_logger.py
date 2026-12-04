@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import csv
 import json
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from conftest import FakeDriver
@@ -9,7 +12,7 @@ from pycomm3 import CommError
 from logix_tag_mcp import logger as logger_mod
 from logix_tag_mcp.config import Config
 from logix_tag_mcp.connection import ConnectionManager, LogixTagError
-from logix_tag_mcp.logger import Clock, LoggerRegistry, read_log
+from logix_tag_mcp.logger import Clock, Logger, LoggerRegistry, read_log
 from logix_tag_mcp.tools import (
     export_logger_csv,
     get_logger_data,
@@ -20,62 +23,74 @@ from logix_tag_mcp.tools import (
     stop_logger,
 )
 
+if TYPE_CHECKING:
+    import threading
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from pycomm3 import Tag
+
 
 class FakeClock:
-    def __init__(self):
+    def __init__(self) -> None:
         self.t = 0.0
         self.base = datetime(2026, 1, 1, 12, 0, 0)
 
-    def now(self):
+    def now(self) -> float:
         return self.t
 
-    def wall(self):
+    def wall(self) -> datetime:
         return self.base + timedelta(seconds=self.t)
 
-    def wait(self, event, dt):
+    def wait(self, event: threading.Event, dt: float) -> bool:
         if event.is_set():
             return True
         self.t += dt
         return event.is_set()
 
-    def clock(self):
+    def clock(self) -> Clock:
         return Clock(now=self.now, wall=self.wall, wait=self.wait)
 
 
 class Script:
     """Shared across reconnects. Cycle c is 0 for the first sampling read."""
 
-    def __init__(self, hook=None):
+    def __init__(self, hook: Callable[[int, FakeDriver], None] | None = None) -> None:
         self.n = 0
         self.hook = hook
 
 
 class ScriptedDriver(FakeDriver):
-    def __init__(self, host, script):
+    def __init__(self, host: str, script: Script) -> None:
         super().__init__(host)
         self.script = script
 
-    def read(self, *names):
+    def read(self, *names: str) -> Tag | list[Tag]:
         self.script.n += 1
         if self.script.hook:
             self.script.hook(self.script.n - 2, self)  # validation read is c=-1
         return super().read(*names)
 
 
+class Env:
+    clock: FakeClock
+    script: Script
+    config: Config
+    make_manager: Callable[[], ConnectionManager]
+    registry: LoggerRegistry
+
+
 @pytest.fixture
-def env(tmp_path):
+def env(tmp_path: Path) -> Env:
     clock = FakeClock()
     script = Script()
     config = Config(host="h", log_dir=str(tmp_path / "logs"))
 
-    def factory(host, timeout):
+    def factory(host: str, timeout: float) -> ScriptedDriver:
         return ScriptedDriver(host, script)
 
-    def make_manager():
+    def make_manager() -> ConnectionManager:
         return ConnectionManager(config, driver_factory=factory)
-
-    class Env:
-        pass
 
     e = Env()
     e.clock, e.script, e.config, e.make_manager = clock, script, config, make_manager
@@ -85,7 +100,9 @@ def env(tmp_path):
     return e
 
 
-def run_logger(env, tags, **kw):
+def run_logger(
+    env: Env, tags: list[str], **kw: object
+) -> tuple[dict[str, Any], Logger, list[dict[str, Any]]]:
     kw.setdefault("max_samples", 6)
     out = start_logger(env.registry, tags, interval_ms=100, **kw)
     lg = env.registry.get(out["id"])
@@ -93,17 +110,17 @@ def run_logger(env, tags, **kw):
     return out, lg, read_log(lg.path)
 
 
-def rows_of(lines):
+def rows_of(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [ln for ln in lines if "v" in ln]
 
 
-def stepped(c, d):
+def stepped(c: int, d: FakeDriver) -> None:
     d.values["Shared"] = c // 2
     d.values["Motor1_Run"] = c >= 3
     d.values["Parts"] = [c] * 10
 
 
-def test_on_change_vs_every_sample(env):
+def test_on_change_vs_every_sample(env: Env) -> None:
     env.script.hook = stepped
     tags = ["Shared", "Motor1_Run"]
     _, _, lines = run_logger(env, tags)
@@ -120,7 +137,7 @@ def test_on_change_vs_every_sample(env):
     assert len(rows) == 6 and all(set(r["v"]) == set(tags) for r in rows)
 
 
-def test_file_format(env):
+def test_file_format(env: Env) -> None:
     env.script.hook = stepped
     out, lg, lines = run_logger(env, ["Shared"], name="My Run/1", host=None)
     assert out["id"] == "log1" and out["file"].endswith("_My_Run_1.jsonl")
@@ -135,21 +152,21 @@ def test_file_format(env):
     assert lg.status == "stopped" and len(lg.recent) == len(lines)
 
 
-def test_given_names_vs_resolved(env):
+def test_given_names_vs_resolved(env: Env) -> None:
     env.script.hook = stepped
     out, _, lines = run_logger(env, ["Timer1"], program="MainProgram")
     assert out["tags"] == {"Timer1": "Program:MainProgram.Timer1"}
     assert "Timer1" in rows_of(lines)[0]["v"]
 
 
-def test_deadband(env):
+def test_deadband(env: Env) -> None:
     seq = [1.0, 1.05, 1.2, 1.25, 1.5, 1.5]
     env.script.hook = lambda c, d: d.values.update(Conveyor_Speed=seq[max(c, 0)])
     _, _, lines = run_logger(env, ["Conveyor_Speed"], deadband=0.1)
     assert [r["v"]["Conveyor_Speed"] for r in rows_of(lines)] == [1.0, 1.2, 1.5]
 
 
-def test_rejected_tags(env):
+def test_rejected_tags(env: Env) -> None:
     out = start_logger(env.registry, ["Shared", "Motor1", "Nope"])
     assert out["tags"] == {"Shared": "Shared"}
     assert {r["tag"] for r in out["rejected"]} == {"Motor1", "Nope"}
@@ -159,8 +176,8 @@ def test_rejected_tags(env):
         start_logger(env.registry, [])
 
 
-def test_tag_error_and_ok_transitions(env):
-    def hook(c, d):
+def test_tag_error_and_ok_transitions(env: Env) -> None:
+    def hook(c: int, d: FakeDriver) -> None:
         d.values["Shared"] = 5
         if 2 <= c < 4:
             d.errors["Shared"] = "boom"
@@ -181,8 +198,8 @@ def test_tag_error_and_ok_transitions(env):
     assert summary["tags"]["Shared"]["errors"] == 1
 
 
-def test_comm_loss_and_recovery(env):
-    def hook(c, d):
+def test_comm_loss_and_recovery(env: Env) -> None:
+    def hook(c: int, d: FakeDriver) -> None:
         if 3 <= c < 6:
             raise CommError("link down")
 
@@ -199,7 +216,7 @@ def test_comm_loss_and_recovery(env):
     assert outages == [{"start_s": down["s"], "end_s": up["s"]}]
 
 
-def test_max_duration_and_overruns(env):
+def test_max_duration_and_overruns(env: Env) -> None:
     env.script.hook = lambda c, d: setattr(env.clock, "t", env.clock.t + 0.35)
     _, lg, lines = run_logger(env, ["Shared"], max_samples=None, max_duration_s=2)
     assert lines[-1]["reason"] == "max_duration"
@@ -208,7 +225,7 @@ def test_max_duration_and_overruns(env):
     assert all(b > a for a, b in zip(ss, ss[1:], strict=False))
 
 
-def test_data_filter_and_pagination(env):
+def test_data_filter_and_pagination(env: Env) -> None:
     env.script.hook = stepped
     _, _, _ = run_logger(env, ["Shared", "Motor1_Run"], mode="every_sample")
     out = get_logger_data(env.registry, "log1", limit=4, offset=0)
@@ -226,7 +243,7 @@ def test_data_filter_and_pagination(env):
         get_logger_data(env.registry, "log99")
 
 
-def test_summary(env):
+def test_summary(env: Env) -> None:
     env.script.hook = stepped
     run_logger(env, ["Shared", "Motor1_Run", "Parts"])
     s = get_logger_summary(env.registry, "log1")
@@ -248,7 +265,7 @@ def test_summary(env):
     assert list(only["tags"]) == ["Shared"]
 
 
-def test_csv_forward_fill(env):
+def test_csv_forward_fill(env: Env) -> None:
     env.script.hook = stepped
     run_logger(env, ["Shared", "Motor1_Run", "Parts"])
     out = export_logger_csv(env.registry, "log1")
@@ -265,7 +282,7 @@ def test_csv_forward_fill(env):
     assert len(rows) - 1 == out["rows"]
 
 
-def test_five_logger_cap(env):
+def test_five_logger_cap(env: Env) -> None:
     ids = [start_logger(env.registry, ["Shared"])["id"] for _ in range(5)]
     with pytest.raises(LogixTagError, match="5 loggers"):
         start_logger(env.registry, ["Shared"])
@@ -276,14 +293,14 @@ def test_five_logger_cap(env):
     assert len(list_loggers(env.registry)) == 6
 
 
-def test_shutdown_writes_footer(env):
+def test_shutdown_writes_footer(env: Env) -> None:
     out = start_logger(env.registry, ["Shared"])
     env.registry.stop_all("shutdown")
     lines = read_log(env.registry.get(out["id"]).path)
     assert lines[-1]["type"] == "stopped" and lines[-1]["reason"] == "shutdown"
 
 
-def test_interval_clamped_and_caps(env):
+def test_interval_clamped_and_caps(env: Env) -> None:
     out = start_logger(env.registry, ["Shared"], interval_ms=1, max_duration_s=10**9)
     assert out["interval_ms"] == 50 and out["max_duration_s"] == 86400
     with pytest.raises(LogixTagError, match="Too many"):
@@ -292,7 +309,7 @@ def test_interval_clamped_and_caps(env):
         start_logger(env.registry, ["Shared"], mode="bogus")
 
 
-def test_threaded_logger_runs_to_completion(env):
+def test_threaded_logger_runs_to_completion(env: Env) -> None:
     reg = LoggerRegistry(
         env.config,
         manager_factory=env.make_manager,
@@ -307,7 +324,9 @@ def test_threaded_logger_runs_to_completion(env):
     reg.stop_all()
 
 
-def test_sample_tags_with_injected_clock(env, monkeypatch):
+def test_sample_tags_with_injected_clock(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(logger_mod, "CLOCK", env.clock.clock())
     env.script.hook = stepped
     manager = env.make_manager()
@@ -328,7 +347,7 @@ def test_sample_tags_with_injected_clock(env, monkeypatch):
     assert out["start"].startswith("2026-01-01T12:00:00")
 
 
-def test_sample_tags_caps(env, monkeypatch):
+def test_sample_tags_caps(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(logger_mod, "CLOCK", env.clock.clock())
     manager = env.make_manager()
     out = sample_tags(manager, ["Shared"], duration_s=999, interval_ms=1)
@@ -338,15 +357,15 @@ def test_sample_tags_caps(env, monkeypatch):
         sample_tags(manager, [f"T{i}" for i in range(101)])
 
 
-def test_connection_released_when_logger_finishes(env):
+def test_connection_released_when_logger_finishes(env: Env) -> None:
     _, lg, _ = run_logger(env, ["Shared"])
     assert lg.manager._entries["h"].driver is None
 
 
-def test_connection_released_when_validation_fails(env):
-    managers = []
+def test_connection_released_when_validation_fails(env: Env) -> None:
+    managers: list[ConnectionManager] = []
 
-    def factory():
+    def factory() -> ConnectionManager:
         m = env.make_manager()
         managers.append(m)
         return m
@@ -359,7 +378,7 @@ def test_connection_released_when_validation_fails(env):
     assert managers[0]._entries["h"].driver is None
 
 
-def test_same_name_same_second_does_not_overwrite(env):
+def test_same_name_same_second_does_not_overwrite(env: Env) -> None:
     a = start_logger(env.registry, ["Shared"], name="run", max_samples=1)
     b = start_logger(env.registry, ["Shared"], name="run", max_samples=1)
     assert a["file"] != b["file"]

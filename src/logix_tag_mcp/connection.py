@@ -7,7 +7,7 @@ import logging
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from pycomm3 import CommError, LogixDriver, PycommError
 
@@ -15,7 +15,7 @@ from logix_tag_mcp.config import Config
 
 T = TypeVar("T")
 
-DriverFactory = Callable[[str, float], Any]
+DriverFactory = Callable[[str, float], LogixDriver]
 
 # pycomm3 never writes to stdout by itself (NullHandler); keep anything it logs on
 # stderr so the stdio MCP transport stays clean. It logs a full traceback at ERROR for
@@ -36,6 +36,15 @@ class LogixTagError(Exception):
 
 
 def default_driver_factory(host: str, timeout: float) -> LogixDriver:
+    """Create an unopened LogixDriver.
+
+    Args:
+        host: Controller address, optionally with a ``/slot`` route.
+        timeout: Socket timeout in seconds.
+
+    Returns:
+        The new driver.
+    """
     driver = LogixDriver(host)
     driver.socket_timeout = timeout
     return driver
@@ -44,7 +53,7 @@ def default_driver_factory(host: str, timeout: float) -> LogixDriver:
 class _Entry:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.driver: Any = None
+        self.driver: LogixDriver | None = None
 
 
 class ConnectionManager:
@@ -52,7 +61,13 @@ class ConnectionManager:
 
     def __init__(
         self, config: Config, driver_factory: DriverFactory = default_driver_factory
-    ):
+    ) -> None:
+        """Create a manager with no open connections.
+
+        Args:
+            config: Server settings.
+            driver_factory: Callable building a driver from host and timeout.
+        """
         self.config = config
         self._factory = driver_factory
         self._entries: dict[str, _Entry] = {}
@@ -77,7 +92,7 @@ class ConnectionManager:
         with self._entries_lock:
             return self._entries.setdefault(host, _Entry())
 
-    def _open(self, entry: _Entry, host: str) -> Any:
+    def _open(self, entry: _Entry, host: str) -> LogixDriver:
         if entry.driver is None:
             driver = self._factory(host, self.config.timeout)
             try:
@@ -109,7 +124,9 @@ class ConnectionManager:
             _safe_close(entry.driver)
             entry.driver = None
 
-    def run(self, host: str | None, fn: Callable[[Any], T], retry: bool = True) -> T:
+    def run(
+        self, host: str | None, fn: Callable[[LogixDriver], T], retry: bool = True
+    ) -> T:
         """Run ``fn(driver)`` under the host lock.
 
         A cached connection that fails is dropped and retried once with a fresh one
@@ -151,13 +168,14 @@ class ConnectionManager:
     def refresh(self, host: str | None) -> int:
         """Re-upload the tag list and data types; returns the new tag count."""
 
-        def _refresh(driver: Any) -> int:
+        def _refresh(driver: LogixDriver) -> int:
             driver.get_tag_list(program="*")
             return len(driver.tags)
 
         return self.run(host, _refresh)
 
     def close_all(self) -> None:
+        """Close and drop every cached connection."""
         with self._entries_lock:
             entries = list(self._entries.values())
         for entry in entries:
@@ -165,6 +183,6 @@ class ConnectionManager:
                 self._drop(entry)
 
 
-def _safe_close(driver: Any) -> None:
+def _safe_close(driver: LogixDriver) -> None:
     with contextlib.suppress(Exception):
         driver.close()

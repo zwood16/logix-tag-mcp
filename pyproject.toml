@@ -37,7 +37,18 @@ select = [
     "UP",  # pyupgrade (suggests modern syntax upgrades)
     "B",   # flake8-bugbear (catches common bugs and gotchas)
     "SIM", # flake8-simplify (suggests cleaner, more elegant code)
+    "D",   # pydocstyle (docstrings, for generated API docs)
+    "ANN", # flake8-annotations (type hints)
 ]
+# Live PLC tag values are dynamically typed (BOOL/DINT/REAL/STRING/structs/
+# arrays), so `Any` is the honest annotation for them.
+ignore = ["ANN401"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
