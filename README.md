@@ -1,6 +1,9 @@
 # Logix Tag MCP
 
-`logix-tag-mcp` is a Python MCP server that lets a coding agent such as Claude Code or VS Code Chat read live tag values from a running ControlLogix, CompactLogix or GuardLogix controller. It talks to the controller over EtherNet/IP with [pycomm3](https://github.com/ottowayi/pycomm3).
+> [!IMPORTANT]
+> This project is still very early. Consider it an Alpha for the time being
+
+`logix-tag-mcp` is a Python MCP server that lets a coding agent such as Claude Code or VS Code Chat read live tag values from a running Rockwell Logix PLC's (CompactLogix, ControlLogix, etc.). It talks to the controller over EtherNet/IP with [pycomm3](https://github.com/ottowayi/pycomm3).
 
 It pairs with [l5x-mcp](https://github.com/zwood16/l5x-mcp). The agent reads the logic offline with `l5x-mcp` and checks the live values here while you debug online. Tag names can be passed exactly as `l5x-mcp` shows them, as a bare program tag name plus its program.
 
@@ -9,16 +12,12 @@ The server is read-only by default. The `write_tag` tool is only registered when
 > [!NOTE]
 > This project is not affiliated with Rockwell Automation in any way.
 
-Related projects:
-
-- [l5x-mcp](https://github.com/zwood16/l5x-mcp) reads and edits Studio 5000 `.L5X` project exports.
-- [logix-help-mcp](https://github.com/zwood16/logix-help-mcp) searches the Studio 5000 Logix Designer help installed on your PC.
 
 ## Quick start
 
-`logix-tag-mcp` needs Python 3.12 or later, [uv](https://docs.astral.sh/uv/getting-started/installation/), and network access to the controller on EtherNet/IP port TCP 44818.
+`logix-tag-mcp` is intended for use with [uv](https://docs.astral.sh/uv/getting-started/installation/) and rquires network access to the controller on EtherNet/IP port TCP 44818.
 
-There is no release yet, so run it from a source checkout:
+There is no release yet, so run it from source:
 
 ```bash
 git clone https://github.com/zwood16/logix-tag-mcp.git
@@ -179,4 +178,4 @@ uv run ruff check
 uv run ruff format
 ```
 
-The unit tests use a fake driver and need no hardware. End-to-end tests against a PLC project are not published yet.
+The unit tests use a fake driver and need no hardware. End-to-end tests against a PLC project are coming soon.
