@@ -264,11 +264,11 @@ def _prepare(
 
 def write_tag(
     manager: ConnectionManager,
+    host: str,
     tag: str,
     value: Any,
     program: str | None = None,
     expected_current: Any = None,
-    host: str | None = None,
 ) -> dict[str, Any]:
     """WARNING: changes a value in a running controller; can make machinery move.
 
@@ -286,13 +286,14 @@ def write_tag(
 
     Args:
         manager: Connection manager.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
         tag: Tag name, bare (with `program`) or full, e.g. `Program:Main.Setpoint`.
         value: New value: true/false or 0/1 for BOOL, a whole number for integer
             types, a number for REAL, a string for STRING.
         program: Program scope used to resolve a bare name (case-insensitive).
         expected_current: If given, only write when the tag currently holds this
             value (floats compared with a 1e-6 relative tolerance).
-        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
 
     Returns:
         {tag, resolved (if different), data_type, old, requested, readback, outcome,
@@ -300,12 +301,12 @@ def write_tag(
         refused_validation, refused_expected_mismatch, write_failed or comm_error.
 
     Raises:
-        LogixTagError: If there is no host or the controller is unreachable before
-            anything was attempted (an audit line is still written).
+        LogixTagError: If the host is blank or not allowed, or the controller is
+            unreachable before anything was attempted (an audit line is still written).
     """
     record: dict[str, Any] = {
         "t": datetime.now().astimezone().isoformat(timespec="milliseconds"),
-        "host": host or manager.config.host,
+        "host": host,
         "tag": tag,
         "resolved": None,
         "data_type": None,

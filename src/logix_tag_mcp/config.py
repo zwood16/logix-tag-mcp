@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-HOST_ENV_VAR = "LOGIX_TAG_MCP_HOST"
 TIMEOUT_ENV_VAR = "LOGIX_TAG_MCP_TIMEOUT"
 ALLOWED_HOSTS_ENV_VAR = "LOGIX_TAG_MCP_ALLOWED_HOSTS"
 ENABLE_WRITES_ENV_VAR = "LOGIX_TAG_MCP_ENABLE_WRITES"
@@ -60,7 +59,6 @@ def env_timeout() -> float:
 class Config:
     """Resolved server settings."""
 
-    host: str | None = None
     timeout: float = DEFAULT_TIMEOUT
     allowed_hosts: tuple[str, ...] = ()
     enable_writes: bool = False

@@ -36,12 +36,14 @@ uv sync
 Register the server with `claude mcp add`. Everything after `--` is the command Claude Code runs; environment variables go in `-e` options before `--`.
 
 ```bash
-# Read-only, default controller at 192.168.1.10
-claude mcp add logix-tags -s user -e LOGIX_TAG_MCP_HOST=192.168.1.10 -- \
+# Read-only; each tool call takes the controller `host`
+claude mcp add logix-tags -s user -- \
   uv run --project /path/to/logix-tag-mcp --no-sync logix-tag-mcp
 ```
 
-Without `-s user` the server is added to the current project only (`local` scope), which is a good fit when the controller address is specific to one machine.
+Without `-s user` the server is added to the current project only (`local` scope).
+
+There is no default controller: every tool call takes the controller `host` (`192.168.1.10`, or `192.168.1.10/1` for a processor in slot 1), so the agent asks you for it when it is not known.
 
 Or add it to a project's `.mcp.json` (see [`.mcp.json.example`](.mcp.json.example)):
 
@@ -56,8 +58,7 @@ Or add it to a project's `.mcp.json` (see [`.mcp.json.example`](.mcp.json.exampl
                 "/path/to/logix-tag-mcp",
                 "--no-sync",
                 "logix-tag-mcp"
-            ],
-            "env": { "LOGIX_TAG_MCP_HOST": "192.168.1.10" }
+            ]
         }
     }
 }
@@ -69,7 +70,6 @@ Every option can be set with an environment variable or a command-line flag (the
 
 | Environment variable            | Flag                | Default                | Meaning                                                                                                                     |
 | ------------------------------- | ------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `LOGIX_TAG_MCP_HOST`            | `--host`            | none                   | Default controller. `192.168.1.10`, or `192.168.1.10/1` for a processor in slot 1. Every tool also takes a `host` argument. |
 | `LOGIX_TAG_MCP_TIMEOUT`         | `--timeout`         | `5`                    | Socket timeout in seconds.                                                                                                  |
 | `LOGIX_TAG_MCP_ALLOWED_HOSTS`   | `--allowed-hosts`   | any                    | Comma-separated hosts the server may connect to; others are refused.                                                        |
 | `LOGIX_TAG_MCP_LOG_DIR`         | `--log-dir`         | `./logix-tag-mcp-logs` | Where logger files and the write audit log go. Relative paths are relative to the directory Claude Code was started in.     |
@@ -113,7 +113,7 @@ Limits: 5 running loggers, 100 tags each, 50 ms minimum interval, 24 h maximum d
 `write_tag` is only registered when writes are enabled. It changes values in a running machine, which can start motion or change machine state. Enable it only when you mean to, and prefer an allowlist:
 
 ```bash
-claude mcp add logix-tags -e LOGIX_TAG_MCP_HOST=192.168.1.10 \
+claude mcp add logix-tags \
   -e LOGIX_TAG_MCP_ENABLE_WRITES=1 \
   -e "LOGIX_TAG_MCP_WRITE_ALLOWLIST=Program:MainProgram.Setpoint*" -- \
   uv run --project /path/to/logix-tag-mcp --no-sync logix-tag-mcp
