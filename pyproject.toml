@@ -11,9 +11,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Topic :: Software Development",
 ]
-authors = [
-    { name = "Zac Wood", email = "zwood@a-i-corp.com" }
-]
 requires-python = ">=3.12"
 dependencies = [
     "mcp[cli]>=2.3.0",
