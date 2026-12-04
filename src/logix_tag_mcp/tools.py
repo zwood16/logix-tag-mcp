@@ -84,9 +84,7 @@ def _no_access(external_access: str | None) -> bool:
     return external_access is None or str(external_access).strip().lower() == "none"
 
 
-def controller_info(
-    manager: ConnectionManager, host: str | None = None
-) -> dict[str, Any]:
+def controller_info(manager: ConnectionManager, host: str) -> dict[str, Any]:
     """Identify the controller and summarize what is loaded in it.
 
     Returns name, product, vendor, revision, serial, keyswitch position, program
@@ -95,8 +93,8 @@ def controller_info(
 
     Args:
         manager: Connection manager.
-        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' (slot 1).
-            Defaults to LOGIX_TAG_MCP_HOST.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
 
     Returns:
         Dict with controller identity, programs, tasks, modules, tag_count and time.
@@ -143,7 +141,7 @@ def controller_info(
 
 def list_tags(
     manager: ConnectionManager,
-    host: str | None = None,
+    host: str,
     filter: str | None = None,
     program: str | None = None,
     data_type: str | None = None,
@@ -160,7 +158,8 @@ def list_tags(
 
     Args:
         manager: Connection manager.
-        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
         filter: Case-insensitive substring of the tag name, or a glob if it contains
             any of `*?[`.
         program: Only this program's tags (case-insensitive). Use "controller" for
@@ -237,9 +236,9 @@ def list_tags(
 
 def read_tags(
     manager: ConnectionManager,
+    host: str,
     tags: list[str],
     program: str | None = None,
-    host: str | None = None,
 ) -> list[dict[str, Any]]:
     """Read live values of one or more tags in a single batched request.
 
@@ -261,9 +260,10 @@ def read_tags(
 
     Args:
         manager: Connection manager.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
         tags: Tag names to read (max 500 per call).
         program: Program scope used to resolve bare names (case-insensitive).
-        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
 
     Returns:
         List, in request order, of {tag (as given), resolved (only if different),
@@ -366,11 +366,11 @@ def _members_payload(result: dict[str, Any]) -> dict[str, Any]:
 
 def read_struct(
     manager: ConnectionManager,
+    host: str,
     tag: str,
     program: str | None = None,
     depth: int = 1,
     members: list[str] | None = None,
-    host: str | None = None,
 ) -> dict[str, Any]:
     """Read a struct tag, expanding it member by member if it can't be read whole.
 
@@ -386,13 +386,14 @@ def read_struct(
 
     Args:
         manager: Connection manager.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
         tag: Tag name, bare (with `program`) or full, e.g. `Local:1:I`.
         program: Program scope used to resolve a bare name (case-insensitive).
         depth: Member nesting depth to expand on failure (1-3, default 1).
         members: Case-insensitive glob patterns for top-level member names, e.g.
             ["*Position*", "*Fault*"]. Only matching members are read/returned
             (`total` counts only those). Nested levels are not filtered.
-        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
 
     Returns:
         {tag, resolved (if different), data_type, method, value} plus, for
@@ -432,9 +433,7 @@ def read_struct(
     return manager.run(host, _run)
 
 
-def get_data_type(
-    manager: ConnectionManager, name: str, host: str | None = None
-) -> dict[str, Any]:
+def get_data_type(manager: ConnectionManager, host: str, name: str) -> dict[str, Any]:
     """List the members of a data type (UDT, AOI, module or built-in struct).
 
     Case-insensitive lookup in the controller's uploaded data types. BOOL arrays
@@ -444,8 +443,9 @@ def get_data_type(
 
     Args:
         manager: Connection manager.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
         name: Data type name, e.g. `TIMER`.
-        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
 
     Returns:
         {name, members: [{name, data_type, dimensions (arrays only), bit (packed
@@ -468,16 +468,15 @@ def get_data_type(
     return to_jsonable(manager.run(host, _get))
 
 
-def refresh_tag_list(
-    manager: ConnectionManager, host: str | None = None
-) -> dict[str, Any]:
+def refresh_tag_list(manager: ConnectionManager, host: str) -> dict[str, Any]:
     """Re-upload the controller's tag list and data types.
 
     Call after a program download or online edit adds, removes or retypes tags.
 
     Args:
         manager: Connection manager.
-        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
 
     Returns:
         Dict with host and the new tag_count.
@@ -488,12 +487,12 @@ def refresh_tag_list(
 
 def sample_tags(
     manager: ConnectionManager,
+    host: str,
     tags: list[str],
     program: str | None = None,
     duration_s: float = 5,
     interval_ms: float = 100,
     deadband: float = 0,
-    host: str | None = None,
 ) -> dict[str, Any]:
     """Capture tag changes for a few seconds (blocks until done).
 
@@ -506,13 +505,14 @@ def sample_tags(
 
     Args:
         manager: Connection manager.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
         tags: Tag names (max 100).
         program: Program scope for bare names (case-insensitive).
         duration_s: Capture length, max 30 s.
         interval_ms: Poll interval, min 50 ms.
         deadband: For numeric scalars, a change counts only if it exceeds this
             amount versus the last recorded value (use on noisy REALs).
-        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
 
     Returns:
         {start, duration_s, samples, interval_ms_actual, initial, changes: [{t,
@@ -524,6 +524,7 @@ def sample_tags(
 
 def start_logger(
     registry: LoggerRegistry,
+    host: str,
     tags: list[str],
     program: str | None = None,
     interval_ms: float = 100,
@@ -532,7 +533,6 @@ def start_logger(
     name: str | None = None,
     max_duration_s: float = DEFAULT_MAX_DURATION_S,
     max_samples: int | None = None,
-    host: str | None = None,
 ) -> dict[str, Any]:
     """Start a background logger that records tag values to a JSONL file.
 
@@ -547,6 +547,8 @@ def start_logger(
 
     Args:
         registry: Logger registry.
+        host: Controller address, e.g. '192.168.1.10' or '192.168.1.10/1' for a
+            backplane slot.
         tags: Tag names (bare names plus `program`, or full names).
         program: Program scope for bare names (case-insensitive).
         interval_ms: Poll interval, min 50 ms.
@@ -555,7 +557,6 @@ def start_logger(
         name: Optional label used in the file name.
         max_duration_s: Stop automatically after this many seconds.
         max_samples: Optional automatic stop after this many polls.
-        host: Controller address; defaults to LOGIX_TAG_MCP_HOST.
 
     Returns:
         {id, file, tags (given -> resolved), rejected, interval_ms, mode,

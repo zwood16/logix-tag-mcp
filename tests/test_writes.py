@@ -59,7 +59,6 @@ def drivers() -> list[FakeDriver]:
 @pytest.fixture
 def make(tmp_path: Path, drivers: list[FakeDriver]) -> Callable[..., ConnectionManager]:
     def _make(**cfg: object) -> ConnectionManager:
-        cfg.setdefault("host", "10.0.0.1")
         cfg.setdefault("enable_writes", True)
         cfg.setdefault("log_dir", str(tmp_path / "logs"))
         config = Config(**cfg)
@@ -90,12 +89,13 @@ def test_registration(tmp_path: Path) -> None:
         tools = anyio.run(create_server(config).list_tools)
         return {t.name: t for t in tools}
 
-    assert "write_tag" not in names(Config(host="x"))
-    tool = names(Config(host="x", enable_writes=True))["write_tag"]
+    assert "write_tag" not in names(Config())
+    tool = names(Config(enable_writes=True))["write_tag"]
     assert tool.annotations.destructive_hint is True
     assert tool.annotations.read_only_hint is False
     assert tool.annotations.idempotent_hint is False
     assert "manager" not in tool.input_schema["properties"]
+    assert "host" in tool.input_schema["required"]
     assert tool.description.startswith("WARNING")
 
 
@@ -103,7 +103,7 @@ def test_instructions_reflect_writes() -> None:
     from logix_tag_mcp import INSTRUCTIONS
 
     assert "Writes are disabled" in INSTRUCTIONS
-    server = create_server(Config(host="x", enable_writes=True))
+    server = create_server(Config(enable_writes=True))
     assert "Writes are ENABLED" in server.instructions
 
 
@@ -187,7 +187,7 @@ def test_coerce_string_and_others() -> None:
 
 
 def test_success_path(wm: ConnectionManager, drivers: list[FakeDriver]) -> None:
-    out = write_tag(wm, "Setpoint", 21, expected_current=20)
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 21, expected_current=20)
     assert out == {
         "tag": "Setpoint",
         "data_type": "INT",
@@ -207,13 +207,13 @@ def test_success_path(wm: ConnectionManager, drivers: list[FakeDriver]) -> None:
 def test_program_name_and_string_and_bool(
     wm: ConnectionManager, drivers: list[FakeDriver]
 ) -> None:
-    out = write_tag(wm, "Count", "9", program="mainprogram")
+    out = write_tag(wm, "10.0.0.1", "Count", "9", program="mainprogram")
     assert (
         out["resolved"] == "Program:MainProgram.Count" and out["outcome"] == "written"
     )
     assert out["requested"] == 9
-    assert write_tag(wm, "Label", "new")["outcome"] == "written"
-    assert write_tag(wm, "Motor1_Run", "true")["requested"] is True
+    assert write_tag(wm, "10.0.0.1", "Label", "new")["outcome"] == "written"
+    assert write_tag(wm, "10.0.0.1", "Motor1_Run", "true")["requested"] is True
     assert [w[0] for w in drivers[0].writes] == [
         "Program:MainProgram.Count",
         "Label",
@@ -232,12 +232,12 @@ def test_refuse_validation_cases(
         "Locked": "Read Only",
     }
     for tag, text in cases.items():
-        out = write_tag(wm, tag, 1)
+        out = write_tag(wm, "10.0.0.1", tag, 1)
         assert out["outcome"] == "refused_validation", tag
         assert text in out["error"], (tag, out["error"])
-    out = write_tag(wm, "Setpoint", 100000)
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 100000)
     assert out["outcome"] == "refused_validation" and "out of range" in out["error"]
-    out = write_tag(wm, "Setpoint", 5, expected_current="abc")
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 5, expected_current="abc")
     assert out["outcome"] == "refused_validation"
     assert all(not d.writes for d in drivers)
     assert len(audit(wm)) == len(cases) + 2
@@ -247,9 +247,12 @@ def test_allowlist(
     make: Callable[..., ConnectionManager], drivers: list[FakeDriver]
 ) -> None:
     mgr = make(write_allowlist=("setpoint", "Program:MainProgram.*"))
-    assert write_tag(mgr, "Setpoint", 21)["outcome"] == "written"
-    assert write_tag(mgr, "Count", 1, program="MainProgram")["outcome"] == "written"
-    out = write_tag(mgr, "Shared", 5)
+    assert write_tag(mgr, "10.0.0.1", "Setpoint", 21)["outcome"] == "written"
+    assert (
+        write_tag(mgr, "10.0.0.1", "Count", 1, program="MainProgram")["outcome"]
+        == "written"
+    )
+    out = write_tag(mgr, "10.0.0.1", "Shared", 5)
     assert out["outcome"] == "refused_validation"
     assert "allowlist" in out["error"] and "setpoint" in out["error"]
     assert [w[0] for w in drivers[0].writes] == [
@@ -261,7 +264,7 @@ def test_allowlist(
 def test_expected_current_mismatch(
     wm: ConnectionManager, drivers: list[FakeDriver]
 ) -> None:
-    out = write_tag(wm, "Setpoint", 30, expected_current=19)
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 30, expected_current=19)
     assert out["outcome"] == "refused_expected_mismatch"
     assert out["old"] == 20 and "nothing was written" in out["error"]
     assert not drivers[0].writes
@@ -272,10 +275,12 @@ def test_expected_current_float_tolerance(
     wm: ConnectionManager, drivers: list[FakeDriver]
 ) -> None:
     assert (
-        write_tag(wm, "Conveyor_Speed", 2.0, expected_current=1.5000001)["outcome"]
+        write_tag(wm, "10.0.0.1", "Conveyor_Speed", 2.0, expected_current=1.5000001)[
+            "outcome"
+        ]
         == "written"
     )
-    out = write_tag(wm, "Conveyor_Speed", 3.0, expected_current=2.1)
+    out = write_tag(wm, "10.0.0.1", "Conveyor_Speed", 3.0, expected_current=2.1)
     assert out["outcome"] == "refused_expected_mismatch"
     assert len(drivers[0].writes) == 1
 
@@ -283,22 +288,22 @@ def test_expected_current_float_tolerance(
 def test_expected_current_falsy_is_checked(
     wm: ConnectionManager, drivers: list[FakeDriver]
 ) -> None:
-    out = write_tag(wm, "Motor1_Run", False, expected_current=False)
+    out = write_tag(wm, "10.0.0.1", "Motor1_Run", False, expected_current=False)
     assert out["outcome"] == "refused_expected_mismatch"  # current is True
     assert not drivers[0].writes
 
 
 def test_readback_differs(wm: ConnectionManager, drivers: list[FakeDriver]) -> None:
-    wm.run(None, lambda d: d.overwrite.update(Setpoint=20))
-    out = write_tag(wm, "Setpoint", 25)
+    wm.run("10.0.0.1", lambda d: d.overwrite.update(Setpoint=20))
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 25)
     assert out["outcome"] == "written_readback_differs"
     assert out["readback"] == 20 and "overwriting" in out["note"]
     assert audit(wm)[-1]["outcome"] == "written_readback_differs"
 
 
 def test_write_error(wm: ConnectionManager, drivers: list[FakeDriver]) -> None:
-    wm.run(None, lambda d: d.write_errors.update(Setpoint="Permission denied"))
-    out = write_tag(wm, "Setpoint", 25)
+    wm.run("10.0.0.1", lambda d: d.write_errors.update(Setpoint="Permission denied"))
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 25)
     assert out["outcome"] == "write_failed" and out["error"] == "Permission denied"
     line = audit(wm)[-1]
     assert line["outcome"] == "write_failed" and line["error"] == "Permission denied"
@@ -309,8 +314,8 @@ def test_request_error_during_write_is_write_failed(
 ) -> None:
     from pycomm3 import RequestError
 
-    wm.run(None, lambda d: d.write_raises.append(RequestError("bad request")))
-    out = write_tag(wm, "Setpoint", 25)
+    wm.run("10.0.0.1", lambda d: d.write_raises.append(RequestError("bad request")))
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 25)
     assert out["outcome"] == "write_failed" and "bad request" in out["error"]
     assert audit(wm)[-1]["outcome"] == "write_failed"
 
@@ -318,30 +323,32 @@ def test_request_error_during_write_is_write_failed(
 def test_comm_error_during_write_is_not_retried(
     wm: ConnectionManager, drivers: list[FakeDriver]
 ) -> None:
-    wm.run(None, lambda d: d.write_raises.append(CommError("link lost")))
-    out = write_tag(wm, "Setpoint", 25)
+    wm.run("10.0.0.1", lambda d: d.write_raises.append(CommError("link lost")))
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 25)
     assert out["outcome"] == "comm_error" and "may or may not" in out["note"]
     assert "10.0.0.1" in out["error"]
     assert len(drivers) == 1 and drivers[0].writes == [("Setpoint", 25)]
     assert audit(wm)[-1]["outcome"] == "comm_error"
     # the dropped connection is re-established for the next call
-    assert write_tag(wm, "Setpoint", 26)["outcome"] == "written"
+    assert write_tag(wm, "10.0.0.1", "Setpoint", 26)["outcome"] == "written"
     assert len(drivers) == 2
 
 
 def test_pre_read_error_is_write_failed(
     wm: ConnectionManager, drivers: list[FakeDriver]
 ) -> None:
-    wm.run(None, lambda d: d.errors.update(Setpoint="Path error"))
-    out = write_tag(wm, "Setpoint", 25)
+    wm.run("10.0.0.1", lambda d: d.errors.update(Setpoint="Path error"))
+    out = write_tag(wm, "10.0.0.1", "Setpoint", 25)
     assert out["outcome"] == "write_failed" and "Pre-read failed" in out["error"]
     assert not drivers[0].writes
 
 
-def test_no_host_raises_and_is_audited(make: Callable[..., ConnectionManager]) -> None:
-    mgr = make(host=None)
+def test_blank_host_raises_and_is_audited(
+    make: Callable[..., ConnectionManager],
+) -> None:
+    mgr = make()
     with pytest.raises(LogixTagError, match="No controller host"):
-        write_tag(mgr, "Setpoint", 1)
+        write_tag(mgr, "  ", "Setpoint", 1)
     assert audit(mgr)[-1]["outcome"] == "comm_error"
 
 
@@ -351,7 +358,7 @@ def test_audit_failure_is_surfaced(
     blocker = tmp_path / "not_a_dir"
     blocker.write_text("x")
     mgr = make(log_dir=str(blocker / "logs"))
-    out = write_tag(mgr, "Setpoint", 21)
+    out = write_tag(mgr, "10.0.0.1", "Setpoint", 21)
     assert out["outcome"] == "written" and out["readback"] == 21
     assert "audit_error" in out
     assert drivers[0].writes == [("Setpoint", 21)]

@@ -67,7 +67,7 @@ class Sampler:
     def __init__(
         self,
         manager: ConnectionManager,
-        host: str | None,
+        host: str,
         program: str | None,
         tags: list[str],
         deadband: float = 0.0,
@@ -76,7 +76,7 @@ class Sampler:
 
         Args:
             manager: Connection manager used for all reads.
-            host: Controller address, or None for the configured default.
+            host: Controller address, optionally with a ``/slot`` route.
             program: Program name used to resolve bare tag names.
             tags: Requested tag names (duplicates are dropped).
             deadband: Minimum absolute change for numeric values to count as changed.
@@ -181,7 +181,7 @@ class Sampler:
 
 def run_sample(
     manager: ConnectionManager,
-    host: str | None,
+    host: str,
     program: str | None,
     tags: list[str],
     duration_s: float,
@@ -270,7 +270,7 @@ class Logger:
         logger_id: str,
         name: str | None,
         manager: ConnectionManager,
-        host: str | None,
+        host: str,
         sampler: Sampler,
         path: Path,
         interval_ms: float,
@@ -285,7 +285,7 @@ class Logger:
             logger_id: Identifier such as ``log1``.
             name: Optional user label.
             manager: Connection manager owned by this logger.
-            host: Controller address, or None for the configured default.
+            host: Controller address, optionally with a ``/slot`` route.
             sampler: Prepared sampler.
             path: JSONL output file.
             interval_ms: Sampling interval in milliseconds.
@@ -548,7 +548,7 @@ class LoggerRegistry:
         self,
         tags: list[str],
         program: str | None,
-        host: str | None,
+        host: str,
         interval_ms: float,
         mode: str,
         deadband: float,
@@ -561,7 +561,7 @@ class LoggerRegistry:
         Args:
             tags: Tag names to log.
             program: Program name used to resolve bare tag names.
-            host: Controller address, or None for the configured default.
+            host: Controller address, optionally with a ``/slot`` route.
             interval_ms: Sampling interval in milliseconds (minimum enforced).
             mode: ``on_change`` or ``every_sample``.
             deadband: Minimum absolute change for numeric values.

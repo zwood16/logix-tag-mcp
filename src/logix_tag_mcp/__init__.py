@@ -12,7 +12,6 @@ from logix_tag_mcp.config import (
     ALLOWED_HOSTS_ENV_VAR,
     DEFAULT_LOG_DIR,
     ENABLE_WRITES_ENV_VAR,
-    HOST_ENV_VAR,
     LOG_DIR_ENV_VAR,
     TIMEOUT_ENV_VAR,
     WRITE_ALLOWLIST_ENV_VAR,
@@ -32,8 +31,8 @@ SERVER_NAME = "logix-tag-mcp"
 INSTRUCTIONS = """\
 Reads live tag values from running Rockwell Logix controllers (ControlLogix,
 CompactLogix, GuardLogix) over EtherNet/IP. Pairs with l5x-mcp: read the code there,
-check live values here. Tools take an optional `host` (default from configuration);
-use '10.0.0.5/1' to route to a backplane slot.
+check live values here. Every controller tool requires `host` (an IP, or e.g.
+'10.0.0.5/1' to route to a backplane slot); ask the user for it if unknown.
 
 l5x-mcp shows program tags and routine operands as bare names plus a program. Pass
 those bare names to read_tags together with `program` and they are resolved to the
@@ -71,14 +70,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="logix-tag-mcp",
         description="MCP server for reading live tags from Logix controllers.",
-    )
-    parser.add_argument(
-        "--host",
-        default=os.environ.get(HOST_ENV_VAR) or None,
-        help=(
-            "Default controller address, e.g. 10.0.0.5 or 10.0.0.5/1 (slot). "
-            f"Defaults to {HOST_ENV_VAR}."
-        ),
     )
     parser.add_argument(
         "--timeout",
@@ -138,7 +129,6 @@ def config_from_args(args: argparse.Namespace) -> Config:
         The resolved configuration.
     """
     return Config(
-        host=args.host,
         timeout=args.timeout,
         allowed_hosts=split_list(args.allowed_hosts),
         enable_writes=args.enable_writes,

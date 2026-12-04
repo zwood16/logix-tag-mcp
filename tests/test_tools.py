@@ -16,7 +16,7 @@ def names(result: dict[str, list[dict[str, object]]]) -> list[object]:
 
 
 def test_controller_info(manager: ConnectionManager) -> None:
-    info = controller_info(manager)
+    info = controller_info(manager, "10.0.0.1")
     assert info["name"] == "TestPLC"
     assert info["revision"] == "36.11"
     assert info["programs"] == ["MainProgram", "Other"]
@@ -29,13 +29,13 @@ def test_controller_info(manager: ConnectionManager) -> None:
 
 
 def test_list_hidden_excluded(manager: ConnectionManager) -> None:
-    out = list_tags(manager)
+    out = list_tags(manager, "10.0.0.1")
     assert not any(n.startswith(("__", "Cxn:")) for n in names(out))
     assert out["total"] == 17
 
 
 def test_list_entry_shape(manager: ConnectionManager) -> None:
-    out = list_tags(manager, filter="Parts")
+    out = list_tags(manager, "10.0.0.1", filter="Parts")
     assert out["tags"] == [
         {
             "tag": "Parts",
@@ -47,7 +47,7 @@ def test_list_entry_shape(manager: ConnectionManager) -> None:
             "program": None,
         }
     ]
-    prog = list_tags(manager, filter="alias1")["tags"][0]
+    prog = list_tags(manager, "10.0.0.1", filter="alias1")["tags"][0]
     assert (
         prog["program"] == "MainProgram"
         and prog["name"] == "Alias1"
@@ -56,37 +56,48 @@ def test_list_entry_shape(manager: ConnectionManager) -> None:
 
 
 def test_list_filters(manager: ConnectionManager) -> None:
-    assert names(list_tags(manager, filter="motor1_r")) == ["Motor1_Run"]
-    assert names(list_tags(manager, filter="Program:*.Shared")) == [
+    assert names(list_tags(manager, "10.0.0.1", filter="motor1_r")) == ["Motor1_Run"]
+    assert names(list_tags(manager, "10.0.0.1", filter="Program:*.Shared")) == [
         "Program:MainProgram.Shared"
     ]
-    assert names(list_tags(manager, filter="Shared*")) == [
+    assert names(list_tags(manager, "10.0.0.1", filter="Shared*")) == [
         "Program:MainProgram.Shared",
         "Shared",
     ]
-    assert names(list_tags(manager, program="other")) == ["Program:Other.Step"]
+    assert names(list_tags(manager, "10.0.0.1", program="other")) == [
+        "Program:Other.Step"
+    ]
     assert all(
         ":" not in n
         for n in names(
-            list_tags(manager, program="controller", include_module_io=False)
+            list_tags(
+                manager, "10.0.0.1", program="controller", include_module_io=False
+            )
         )
     )
-    assert "Local:1:I" not in names(list_tags(manager, include_module_io=False))
-    assert names(list_tags(manager, data_type="timer")) == [
+    assert "Local:1:I" not in names(
+        list_tags(manager, "10.0.0.1", include_module_io=False)
+    )
+    assert names(list_tags(manager, "10.0.0.1", data_type="timer")) == [
         "Program:MainProgram.Timer1"
     ]
 
 
 def test_list_pagination(manager: ConnectionManager) -> None:
-    p1 = list_tags(manager, limit=4)
+    p1 = list_tags(manager, "10.0.0.1", limit=4)
     assert len(p1["tags"]) == 4 and p1["next_offset"] == 4 and p1["total"] == 17
-    p3 = list_tags(manager, offset=14, limit=4)
+    p3 = list_tags(manager, "10.0.0.1", offset=14, limit=4)
     assert len(p3["tags"]) == 3 and "next_offset" not in p3
-    assert list_tags(manager, limit=999999)["limit"] == 1000
+    assert list_tags(manager, "10.0.0.1", limit=999999)["limit"] == 1000
 
 
 def test_read_resolves_and_reports(manager: ConnectionManager) -> None:
-    out = read_tags(manager, ["Timer1", "Timer1.DN", "Shared"], program="mainprogram")
+    out = read_tags(
+        manager,
+        "10.0.0.1",
+        ["Timer1", "Timer1.DN", "Shared"],
+        program="mainprogram",
+    )
     assert out[0] == {
         "tag": "Timer1",
         "resolved": "Program:MainProgram.Timer1",
@@ -99,7 +110,7 @@ def test_read_resolves_and_reports(manager: ConnectionManager) -> None:
 
 
 def test_read_partial_failure_with_suggestions(manager: ConnectionManager) -> None:
-    out = read_tags(manager, ["Motor1_Run", "Motor1_Rn"])
+    out = read_tags(manager, "10.0.0.1", ["Motor1_Run", "Motor1_Rn"])
     assert out[0]["value"] is True
     assert "doesn't exist" in out[1]["error"]
     assert "value" not in out[1]
@@ -107,7 +118,7 @@ def test_read_partial_failure_with_suggestions(manager: ConnectionManager) -> No
 
 
 def test_read_external_access_hint(manager: ConnectionManager) -> None:
-    out = read_tags(manager, ["Hidden_Tag"])
+    out = read_tags(manager, "10.0.0.1", ["Hidden_Tag"])
     assert "error" in out[0]
     assert "External Access" in out[0]["hint"]
 
@@ -118,15 +129,27 @@ def test_read_too_many(manager: ConnectionManager) -> None:
     from logix_tag_mcp.connection import LogixTagError
 
     with pytest.raises(LogixTagError, match="Too many"):
-        read_tags(manager, ["a"] * 501)
+        read_tags(manager, "10.0.0.1", ["a"] * 501)
     with pytest.raises(LogixTagError):
-        read_tags(manager, [])
+        read_tags(manager, "10.0.0.1", [])
+
+
+CONTROLLER_TOOLS = {
+    "controller_info",
+    "list_tags",
+    "read_tags",
+    "read_struct",
+    "get_data_type",
+    "refresh_tag_list",
+    "sample_tags",
+    "start_logger",
+}
 
 
 def test_server_registers_tools() -> None:
     import anyio
 
-    server = create_server(Config(host="x"))
+    server = create_server(Config())
     tools = anyio.run(server.list_tools)
     assert sorted(t.name for t in tools) == [
         "controller_info",
@@ -143,6 +166,9 @@ def test_server_registers_tools() -> None:
         "start_logger",
         "stop_logger",
     ]
+    for t in tools:
+        if t.name in CONTROLLER_TOOLS:
+            assert "host" in t.input_schema["required"], t.name
     schema = next(t for t in tools if t.name == "read_tags").input_schema
     assert "manager" not in schema["properties"]
     schema = next(t for t in tools if t.name == "start_logger").input_schema

@@ -273,7 +273,7 @@ def make_manager(drivers: list[FakeDriver]) -> Callable[..., ConnectionManager]:
 
 @pytest.fixture
 def manager(make_manager: Callable[..., ConnectionManager]) -> ConnectionManager:
-    return make_manager(host="10.0.0.1")
+    return make_manager()
 
 
 __all__ = ["CommError"]

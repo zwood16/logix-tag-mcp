@@ -84,7 +84,7 @@ class Env:
 def env(tmp_path: Path) -> Env:
     clock = FakeClock()
     script = Script()
-    config = Config(host="h", log_dir=str(tmp_path / "logs"))
+    config = Config(log_dir=str(tmp_path / "logs"))
 
     def factory(host: str, timeout: float) -> ScriptedDriver:
         return ScriptedDriver(host, script)
@@ -104,7 +104,7 @@ def run_logger(
     env: Env, tags: list[str], **kw: object
 ) -> tuple[dict[str, Any], Logger, list[dict[str, Any]]]:
     kw.setdefault("max_samples", 6)
-    out = start_logger(env.registry, tags, interval_ms=100, **kw)
+    out = start_logger(env.registry, "10.0.0.1", tags, interval_ms=100, **kw)
     lg = env.registry.get(out["id"])
     lg.run()
     return out, lg, read_log(lg.path)
@@ -139,7 +139,7 @@ def test_on_change_vs_every_sample(env: Env) -> None:
 
 def test_file_format(env: Env) -> None:
     env.script.hook = stepped
-    out, lg, lines = run_logger(env, ["Shared"], name="My Run/1", host=None)
+    out, lg, lines = run_logger(env, ["Shared"], name="My Run/1")
     assert out["id"] == "log1" and out["file"].endswith("_My_Run_1.jsonl")
     header = lines[0]
     assert header["type"] == "header" and header["version"] == 1
@@ -167,13 +167,13 @@ def test_deadband(env: Env) -> None:
 
 
 def test_rejected_tags(env: Env) -> None:
-    out = start_logger(env.registry, ["Shared", "Motor1", "Nope"])
+    out = start_logger(env.registry, "10.0.0.1", ["Shared", "Motor1", "Nope"])
     assert out["tags"] == {"Shared": "Shared"}
     assert {r["tag"] for r in out["rejected"]} == {"Motor1", "Nope"}
     with pytest.raises(LogixTagError, match="None of the tags"):
-        start_logger(env.registry, ["Nope"])
+        start_logger(env.registry, "10.0.0.1", ["Nope"])
     with pytest.raises(LogixTagError, match="non-empty"):
-        start_logger(env.registry, [])
+        start_logger(env.registry, "10.0.0.1", [])
 
 
 def test_tag_error_and_ok_transitions(env: Env) -> None:
@@ -283,30 +283,37 @@ def test_csv_forward_fill(env: Env) -> None:
 
 
 def test_five_logger_cap(env: Env) -> None:
-    ids = [start_logger(env.registry, ["Shared"])["id"] for _ in range(5)]
+    ids = [start_logger(env.registry, "10.0.0.1", ["Shared"])["id"] for _ in range(5)]
     with pytest.raises(LogixTagError, match="5 loggers"):
-        start_logger(env.registry, ["Shared"])
+        start_logger(env.registry, "10.0.0.1", ["Shared"])
     stopped = stop_logger(env.registry, ids[0])
     assert stopped["status"] == "stopped" and stopped["stop_reason"] == "requested"
     assert stop_logger(env.registry, ids[0])["status"] == "stopped"
-    assert start_logger(env.registry, ["Shared"])["id"] == "log6"
+    assert start_logger(env.registry, "10.0.0.1", ["Shared"])["id"] == "log6"
     assert len(list_loggers(env.registry)) == 6
 
 
 def test_shutdown_writes_footer(env: Env) -> None:
-    out = start_logger(env.registry, ["Shared"])
+    out = start_logger(env.registry, "10.0.0.1", ["Shared"])
     env.registry.stop_all("shutdown")
     lines = read_log(env.registry.get(out["id"]).path)
     assert lines[-1]["type"] == "stopped" and lines[-1]["reason"] == "shutdown"
 
 
 def test_interval_clamped_and_caps(env: Env) -> None:
-    out = start_logger(env.registry, ["Shared"], interval_ms=1, max_duration_s=10**9)
+    out = start_logger(
+        env.registry, "10.0.0.1", ["Shared"], interval_ms=1, max_duration_s=10**9
+    )
     assert out["interval_ms"] == 50 and out["max_duration_s"] == 86400
     with pytest.raises(LogixTagError, match="Too many"):
-        start_logger(env.registry, [f"T{i}" for i in range(101)])
+        start_logger(env.registry, "10.0.0.1", [f"T{i}" for i in range(101)])
     with pytest.raises(LogixTagError, match="mode"):
-        start_logger(env.registry, ["Shared"], mode="bogus")
+        start_logger(env.registry, "10.0.0.1", ["Shared"], mode="bogus")
+
+
+def test_start_logger_blank_host(env: Env) -> None:
+    with pytest.raises(LogixTagError, match="No controller host"):
+        start_logger(env.registry, " ", ["Shared"])
 
 
 def test_threaded_logger_runs_to_completion(env: Env) -> None:
@@ -317,7 +324,7 @@ def test_threaded_logger_runs_to_completion(env: Env) -> None:
         threaded=True,
     )
     env.script.hook = stepped
-    out = reg.start(["Shared"], None, None, 100, "on_change", 0, None, 60, 5)
+    out = reg.start(["Shared"], None, "10.0.0.1", 100, "on_change", 0, None, 60, 5)
     lg = reg.get(out["id"])
     lg._thread.join(5)
     assert lg.status == "stopped" and lg.samples == 5
@@ -331,7 +338,11 @@ def test_sample_tags_with_injected_clock(
     env.script.hook = stepped
     manager = env.make_manager()
     out = sample_tags(
-        manager, ["Shared", "Motor1_Run", "Nope"], duration_s=0.5, interval_ms=100
+        manager,
+        "10.0.0.1",
+        ["Shared", "Motor1_Run", "Nope"],
+        duration_s=0.5,
+        interval_ms=100,
     )
     assert out["samples"] == 6
     assert out["initial"] == {"Shared": 0, "Motor1_Run": False}
@@ -350,16 +361,16 @@ def test_sample_tags_with_injected_clock(
 def test_sample_tags_caps(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(logger_mod, "CLOCK", env.clock.clock())
     manager = env.make_manager()
-    out = sample_tags(manager, ["Shared"], duration_s=999, interval_ms=1)
+    out = sample_tags(manager, "10.0.0.1", ["Shared"], duration_s=999, interval_ms=1)
     assert out["duration_s"] == 30
     assert out["samples"] == 601  # 50 ms floor over 30 s, inclusive
     with pytest.raises(LogixTagError, match="Too many"):
-        sample_tags(manager, [f"T{i}" for i in range(101)])
+        sample_tags(manager, "10.0.0.1", [f"T{i}" for i in range(101)])
 
 
 def test_connection_released_when_logger_finishes(env: Env) -> None:
     _, lg, _ = run_logger(env, ["Shared"])
-    assert lg.manager._entries["h"].driver is None
+    assert lg.manager._entries["10.0.0.1"].driver is None
 
 
 def test_connection_released_when_validation_fails(env: Env) -> None:
@@ -374,11 +385,11 @@ def test_connection_released_when_validation_fails(env: Env) -> None:
         env.config, manager_factory=factory, clock=env.clock.clock(), threaded=False
     )
     with pytest.raises(LogixTagError):
-        reg.start(["NoSuchTag"], None, None, 100, "on_change", 0, None, 60, 5)
-    assert managers[0]._entries["h"].driver is None
+        reg.start(["NoSuchTag"], None, "10.0.0.1", 100, "on_change", 0, None, 60, 5)
+    assert managers[0]._entries["10.0.0.1"].driver is None
 
 
 def test_same_name_same_second_does_not_overwrite(env: Env) -> None:
-    a = start_logger(env.registry, ["Shared"], name="run", max_samples=1)
-    b = start_logger(env.registry, ["Shared"], name="run", max_samples=1)
+    a = start_logger(env.registry, "10.0.0.1", ["Shared"], name="run", max_samples=1)
+    b = start_logger(env.registry, "10.0.0.1", ["Shared"], name="run", max_samples=1)
     assert a["file"] != b["file"]

@@ -73,13 +73,13 @@ class ConnectionManager:
         self._entries: dict[str, _Entry] = {}
         self._entries_lock = threading.Lock()
 
-    def resolve_host(self, host: str | None) -> str:
-        """Return the host to use: argument, else configured default, else error."""
-        chosen = (host or "").strip() or self.config.host
+    def resolve_host(self, host: str) -> str:
+        """Return the stripped host, or raise if it is blank or not allowed."""
+        chosen = host.strip()
         if not chosen:
             raise LogixTagError(
                 "No controller host given. Pass `host` (e.g. '192.168.1.10' or "
-                "'192.168.1.10/1' for a backplane slot) or set LOGIX_TAG_MCP_HOST."
+                "'192.168.1.10/1' for a backplane slot)."
             )
         allowed = self.config.allowed_hosts
         if allowed and chosen not in allowed:
@@ -124,9 +124,7 @@ class ConnectionManager:
             _safe_close(entry.driver)
             entry.driver = None
 
-    def run(
-        self, host: str | None, fn: Callable[[LogixDriver], T], retry: bool = True
-    ) -> T:
+    def run(self, host: str, fn: Callable[[LogixDriver], T], retry: bool = True) -> T:
         """Run ``fn(driver)`` under the host lock.
 
         A cached connection that fails is dropped and retried once with a fresh one
@@ -136,7 +134,7 @@ class ConnectionManager:
         required for writes (the first attempt may have been applied).
 
         Args:
-            host: Controller address, or None for the configured default.
+            host: Controller address, optionally with a ``/slot`` route.
             fn: Callable taking the driver.
             retry: Whether to retry once on a stale cached connection.
 
@@ -165,7 +163,7 @@ class ConnectionManager:
             f"is correct (timeout {self.config.timeout:g} s)."
         ) from last
 
-    def refresh(self, host: str | None) -> int:
+    def refresh(self, host: str) -> int:
         """Re-upload the tag list and data types; returns the new tag count."""
 
         def _refresh(driver: LogixDriver) -> int:
