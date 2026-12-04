@@ -15,20 +15,29 @@ The server is read-only by default. The `write_tag` tool is only registered when
 
 ## Quick start
 
-`logix-tag-mcp` is intended for use with [uv](https://docs.astral.sh/uv/getting-started/installation/) and rquires network access to the controller on EtherNet/IP port TCP 44818.
+`logix-tag-mcp` needs network access to the controller on EtherNet/IP port TCP 44818.
 
-There is no release yet, so run it from source:
+[uv](https://docs.astral.sh/uv/getting-started/installation/) is the recommended way to install and run `logix-tag-mcp`. `uvx` downloads and caches the package, so nothing needs to be installed in a specific folder or environment.
 
 ```bash
-git clone https://github.com/zwood16/logix-tag-mcp.git
-cd logix-tag-mcp
-uv sync
-uv run logix-tag-mcp --help
+uvx logix-tag-mcp --help
 ```
 
 The server is normally started by your MCP client. See [Register the MCP server](#register-the-mcp-server).
 
 There is no default controller. Every tool that talks to a controller takes a required `host` argument, for example `192.168.1.10`, or `192.168.1.10/1` for a processor in slot 1. The agent asks you for the address when it does not know it.
+
+### Install as a tool with uv (optional)
+
+`uv` can also install `logix-tag-mcp` as a tool. This puts `logix-tag-mcp` on your PATH.
+
+```bash
+uv tool install logix-tag-mcp
+```
+
+### Updating
+
+`uvx` caches the package, so refresh it to pick up a new release with `uvx --refresh logix-tag-mcp --help`. MCP clients configured with `uvx logix-tag-mcp` use the new version after you restart them. With `uv tool install`, run `uv tool upgrade logix-tag-mcp`.
 
 ## Register the MCP server
 
@@ -37,17 +46,13 @@ There is no default controller. Every tool that talks to a controller takes a re
 `-s user` registers the server for all your projects. Leave it out to add it to the current project only.
 
 ```bash
-claude mcp add -s user logix-tags -- \
-  uv run --project /path/to/logix-tag-mcp --no-sync logix-tag-mcp
+claude mcp add -s user logix-tags -- uvx logix-tag-mcp
 ```
 
-Use `--project`, not `--directory`, so the server still starts in your project folder. Relative log paths are resolved from that folder.
-
-Server options go after the command, and environment variables go in `-e` options before `--`. For example:
+If you installed it with `uv tool install`, replace `uvx logix-tag-mcp` with `logix-tag-mcp`. Server options go after the command, and environment variables go in `-e` options before `--`. For example:
 
 ```bash
-claude mcp add -s user logix-tags -e LOGIX_TAG_MCP_ALLOWED_HOSTS=192.168.1.10 -- \
-  uv run --project /path/to/logix-tag-mcp --no-sync logix-tag-mcp
+claude mcp add -s user logix-tags -e LOGIX_TAG_MCP_ALLOWED_HOSTS=192.168.1.10 -- uvx logix-tag-mcp
 ```
 
 ### Other MCP clients
@@ -59,20 +64,14 @@ Other clients need the same command and arguments. This example is a VS Code `.v
     "servers": {
         "logix-tags": {
             "type": "stdio",
-            "command": "uv",
-            "args": [
-                "run",
-                "--project",
-                "/path/to/logix-tag-mcp",
-                "--no-sync",
-                "logix-tag-mcp"
-            ]
+            "command": "uvx",
+            "args": ["logix-tag-mcp"]
         }
     }
 }
 ```
 
-Claude Code also reads a project `.mcp.json`. See [`.mcp.json.example`](.mcp.json.example).
+With `uv tool install`, use `"command": "logix-tag-mcp"` and no `args`. Claude Code also reads a project `.mcp.json`. See [`.mcp.json.example`](.mcp.json.example).
 
 ## Configuration
 
@@ -126,7 +125,7 @@ Up to 5 loggers can run at once, with 100 tags each. The minimum interval is 50 
 claude mcp add logix-tags \
   -e LOGIX_TAG_MCP_ENABLE_WRITES=1 \
   -e "LOGIX_TAG_MCP_WRITE_ALLOWLIST=Program:MainProgram.Setpoint*" -- \
-  uv run --project /path/to/logix-tag-mcp --no-sync logix-tag-mcp
+  uvx logix-tag-mcp
 ```
 
 How `write_tag` works:
@@ -178,4 +177,10 @@ uv run ruff check
 uv run ruff format
 ```
 
-The unit tests use a fake driver and need no hardware. End-to-end tests against a PLC project are coming soon.
+The unit tests use a fake driver and need no hardware. Tests that need a real controller are marked `integration` and are skipped unless `LOGIX_TAG_MCP_TEST_HOST` is set to the controller address. Run only the offline tests, as the publish workflows do, with:
+
+```bash
+uv run pytest -m "not integration"
+```
+
+To use a source checkout with Claude Code, register `uv run --project /path/to/logix-tag-mcp --no-sync logix-tag-mcp`. Use `--project`, not `--directory`, so the server still starts in your project folder.
