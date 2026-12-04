@@ -73,6 +73,11 @@ Other clients need the same command and arguments. This example is a VS Code `.v
 
 With `uv tool install`, use `"command": "logix-tag-mcp"` and no `args`. Claude Code also reads a project `.mcp.json`. See [`.mcp.json.example`](.mcp.json.example).
 
+### Claude Code Plugin
+
+> [!NOTE]
+> This server is also available as the `logix-tag` plugin in the [zwood16-tools marketplace](https://github.com/zwood16/ai-plugins). The plugin registers the server for you and lets you set its options when you install it. See the [marketplace README](https://github.com/zwood16/ai-plugins#installation) for install instructions.
+
 ## Configuration
 
 | Env var                         | CLI flag            | Meaning                                                                                                                         |
