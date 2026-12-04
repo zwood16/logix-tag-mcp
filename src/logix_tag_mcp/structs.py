@@ -6,11 +6,14 @@ import fnmatch
 import math
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pycomm3 import CommError, PycommError, Tag
 
 from logix_tag_mcp.names import split_base
+
+if TYPE_CHECKING:
+    from pycomm3 import LogixDriver
 
 MAX_ARRAY_ELEMENTS = 1000
 MAX_DEPTH = 3
@@ -19,6 +22,7 @@ _TOKEN = re.compile(r"\.([^.\[\]{}]+)|\[([^\]]*)\]|\{(\d+)\}")
 
 
 def is_hidden_member(name: str) -> bool:
+    """Return whether a member name is hidden (starts with two underscores)."""
     return name.startswith("__")
 
 
@@ -127,7 +131,7 @@ def array_read_name(path: str, count: int) -> tuple[str, int | None]:
     return f"{path}{{{count}}}", None
 
 
-def read_many(driver: Any, names: list[str]) -> list[Tag]:
+def read_many(driver: LogixDriver, names: list[str]) -> list[Tag]:
     """One multi-read; pycomm3 non-comm exceptions become per-tag error results."""
     if not names:
         return []
@@ -140,7 +144,7 @@ def read_many(driver: Any, names: list[str]) -> list[Tag]:
     return raw if isinstance(raw, list) else [raw]
 
 
-def _read_one(driver: Any, name: str) -> Tag:
+def _read_one(driver: LogixDriver, name: str) -> Tag:
     try:
         res = driver.read(name)
     except PycommError as exc:
@@ -193,7 +197,7 @@ def describe_type(tdict: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def expand_members(
-    driver: Any,
+    driver: LogixDriver,
     targets: list[tuple[str, Mapping[str, Any]]],
     depth: int,
     top_filter: list[str] | None = None,

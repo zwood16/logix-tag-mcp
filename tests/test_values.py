@@ -4,7 +4,7 @@ import json
 from logix_tag_mcp.values import to_jsonable
 
 
-def test_to_jsonable():
+def test_to_jsonable() -> None:
     value = {
         "b": b"\x01\xff",
         "dt": datetime.datetime(2026, 1, 2, 3, 4, 5),

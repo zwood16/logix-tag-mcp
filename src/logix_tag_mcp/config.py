@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-HOST_ENV_VAR = "LOGIX_TAG_MCP_HOST"
 TIMEOUT_ENV_VAR = "LOGIX_TAG_MCP_TIMEOUT"
 ALLOWED_HOSTS_ENV_VAR = "LOGIX_TAG_MCP_ALLOWED_HOSTS"
 ENABLE_WRITES_ENV_VAR = "LOGIX_TAG_MCP_ENABLE_WRITES"
@@ -18,6 +17,14 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
 def env_flag(name: str) -> bool:
+    """Return whether an environment variable is set to a truthy value.
+
+    Args:
+        name: Environment variable name.
+
+    Returns:
+        True if the value is 1, true, yes or on (case-insensitive).
+    """
     return os.environ.get(name, "").strip().lower() in _TRUTHY
 
 
@@ -29,6 +36,14 @@ def split_list(value: str | None) -> tuple[str, ...]:
 
 
 def env_timeout() -> float:
+    """Read the socket timeout from the environment.
+
+    Returns:
+        Seconds from the timeout variable, or the default if unset or empty.
+
+    Raises:
+        ValueError: If the variable is set but not a number.
+    """
     raw = os.environ.get(TIMEOUT_ENV_VAR, "").strip()
     if not raw:
         return DEFAULT_TIMEOUT
@@ -44,7 +59,6 @@ def env_timeout() -> float:
 class Config:
     """Resolved server settings."""
 
-    host: str | None = None
     timeout: float = DEFAULT_TIMEOUT
     allowed_hosts: tuple[str, ...] = ()
     enable_writes: bool = False

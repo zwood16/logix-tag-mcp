@@ -6,12 +6,12 @@ import argparse
 import os
 import sys
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from logix_tag_mcp.config import (
     ALLOWED_HOSTS_ENV_VAR,
     DEFAULT_LOG_DIR,
     ENABLE_WRITES_ENV_VAR,
-    HOST_ENV_VAR,
     LOG_DIR_ENV_VAR,
     TIMEOUT_ENV_VAR,
     WRITE_ALLOWLIST_ENV_VAR,
@@ -21,13 +21,18 @@ from logix_tag_mcp.config import (
     split_list,
 )
 
+if TYPE_CHECKING:
+    from mcp.server.mcpserver import MCPServer
+
+    from logix_tag_mcp.logger import LoggerRegistry
+
 SERVER_NAME = "logix-tag-mcp"
 
 INSTRUCTIONS = """\
 Reads live tag values from running Rockwell Logix controllers (ControlLogix,
 CompactLogix, GuardLogix) over EtherNet/IP. Pairs with l5x-mcp: read the code there,
-check live values here. Tools take an optional `host` (default from configuration);
-use '10.0.0.5/1' to route to a backplane slot.
+check live values here. Every controller tool requires `host` (an IP, or e.g.
+'10.0.0.5/1' to route to a backplane slot); ask the user for it if unknown.
 
 l5x-mcp shows program tags and routine operands as bare names plus a program. Pass
 those bare names to read_tags together with `program` and they are resolved to the
@@ -54,17 +59,17 @@ WRITES_ENABLED_NOTE = (
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse command-line flags, with environment variables as defaults.
+
+    Args:
+        argv: Argument list; None means ``sys.argv[1:]``.
+
+    Returns:
+        The parsed namespace.
+    """
     parser = argparse.ArgumentParser(
         prog="logix-tag-mcp",
         description="MCP server for reading live tags from Logix controllers.",
-    )
-    parser.add_argument(
-        "--host",
-        default=os.environ.get(HOST_ENV_VAR) or None,
-        help=(
-            "Default controller address, e.g. 10.0.0.5 or 10.0.0.5/1 (slot). "
-            f"Defaults to {HOST_ENV_VAR}."
-        ),
     )
     parser.add_argument(
         "--timeout",
@@ -115,8 +120,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def config_from_args(args: argparse.Namespace) -> Config:
+    """Build a Config from parsed command-line arguments.
+
+    Args:
+        args: Namespace returned by ``parse_args``.
+
+    Returns:
+        The resolved configuration.
+    """
     return Config(
-        host=args.host,
         timeout=args.timeout,
         allowed_hosts=split_list(args.allowed_hosts),
         enable_writes=args.enable_writes,
@@ -125,8 +137,16 @@ def config_from_args(args: argparse.Namespace) -> Config:
     )
 
 
-def create_server(config: Config, registry=None):
-    """Build the MCP server with tools registered."""
+def create_server(config: Config, registry: LoggerRegistry | None = None) -> MCPServer:
+    """Build the MCP server with tools registered.
+
+    Args:
+        config: Resolved server settings.
+        registry: Logger registry for the logger tools, if any.
+
+    Returns:
+        The configured MCP server.
+    """
     from mcp.server.mcpserver import MCPServer
 
     from logix_tag_mcp.connection import ConnectionManager
@@ -145,6 +165,11 @@ def create_server(config: Config, registry=None):
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    """Run the server until it exits, then stop all background loggers.
+
+    Args:
+        argv: Argument list; None means ``sys.argv[1:]``.
+    """
     args = parse_args(argv)
     from logix_tag_mcp.logger import LoggerRegistry
 

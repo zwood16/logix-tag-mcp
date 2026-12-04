@@ -9,16 +9,19 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from logix_tag_mcp.config import Config
 from logix_tag_mcp.connection import ConnectionManager, LogixTagError
 from logix_tag_mcp.structs import array_read_name, read_many, type_at
 from logix_tag_mcp.values import to_jsonable
+
+if TYPE_CHECKING:
+    from pycomm3 import LogixDriver
 
 MIN_INTERVAL_MS = 50
 MAX_TAGS = 100
@@ -64,11 +67,20 @@ class Sampler:
     def __init__(
         self,
         manager: ConnectionManager,
-        host: str | None,
+        host: str,
         program: str | None,
         tags: list[str],
         deadband: float = 0.0,
-    ):
+    ) -> None:
+        """Create a sampler; call ``prepare`` before sampling.
+
+        Args:
+            manager: Connection manager used for all reads.
+            host: Controller address, optionally with a ``/slot`` route.
+            program: Program name used to resolve bare tag names.
+            tags: Requested tag names (duplicates are dropped).
+            deadband: Minimum absolute change for numeric values to count as changed.
+        """
         self.manager = manager
         self.host = host
         self.program = program
@@ -92,7 +104,7 @@ class Sampler:
                 f"Too many tags ({len(self.requested)}); the limit is {MAX_TAGS}."
             )
 
-        def _prep(driver: Any) -> None:
+        def _prep(driver: LogixDriver) -> None:
             entries = _read_entries(driver, self.requested, self.program)
             for given, entry in zip(self.requested, entries, strict=True):
                 if entry.get("error") or entry.get("method") == "members":
@@ -120,11 +132,20 @@ class Sampler:
             raise LogixTagError(f"None of the tags can be sampled. {detail}")
 
     def cycle(self) -> list[Any]:
+        """Read all prepared tags once.
+
+        Returns:
+            One pycomm3 result per prepared tag, in order.
+
+        Raises:
+            LogixTagError: On a bad host or communication failure.
+        """
         return self.manager.run(
             self.host, lambda driver: read_many(driver, self._read_names)
         )
 
     def _differs(self, old: Any, new: Any) -> bool:
+        """Return whether two values differ, honoring the deadband for numbers."""
         if self.deadband and _is_num(old) and _is_num(new):
             return abs(new - old) > self.deadband
         return old != new or isinstance(old, bool) != isinstance(new, bool)
@@ -160,7 +181,7 @@ class Sampler:
 
 def run_sample(
     manager: ConnectionManager,
-    host: str | None,
+    host: str,
     program: str | None,
     tags: list[str],
     duration_s: float,
@@ -249,7 +270,7 @@ class Logger:
         logger_id: str,
         name: str | None,
         manager: ConnectionManager,
-        host: str | None,
+        host: str,
         sampler: Sampler,
         path: Path,
         interval_ms: float,
@@ -257,7 +278,22 @@ class Logger:
         max_duration_s: float,
         max_samples: int | None,
         clock: Clock,
-    ):
+    ) -> None:
+        """Create a logger; call ``open`` and then ``start_thread`` to run it.
+
+        Args:
+            logger_id: Identifier such as ``log1``.
+            name: Optional user label.
+            manager: Connection manager owned by this logger.
+            host: Controller address, optionally with a ``/slot`` route.
+            sampler: Prepared sampler.
+            path: JSONL output file.
+            interval_ms: Sampling interval in milliseconds.
+            mode: ``on_change`` or ``every_sample``.
+            max_duration_s: Stop after this many seconds.
+            max_samples: Stop after this many samples, or None for no limit.
+            clock: Time source.
+        """
         self.id = logger_id
         self.name = name
         self.manager = manager
@@ -329,7 +365,10 @@ class Logger:
             }
         )
 
-    def _event(self, elapsed: float, kind: str, tag: str | None = None, **extra: Any):
+    def _event(
+        self, elapsed: float, kind: str, tag: str | None = None, **extra: Any
+    ) -> None:
+        """Write an event row; ``extra`` values that are None are omitted."""
         row = {**self._stamp(elapsed), "type": kind}
         if tag is not None:
             row["tag"] = tag
@@ -363,6 +402,7 @@ class Logger:
 
     # -- sampling loop ---------------------------------------------------
     def start_thread(self) -> None:
+        """Start the sampling loop on a daemon thread."""
         self._thread = threading.Thread(
             target=self.run, name=f"logger-{self.id}", daemon=True
         )
@@ -438,6 +478,11 @@ class Logger:
 
     # -- control ---------------------------------------------------------
     def stop(self, reason: str = "requested") -> None:
+        """Request a stop, wait up to 5 s for the thread, and finalize the log.
+
+        Args:
+            reason: Stop reason recorded in the log (first reason wins).
+        """
         self._stop_reason = self._stop_reason or reason
         self._stop.set()
         thread = self._thread
@@ -449,9 +494,11 @@ class Logger:
 
     @property
     def active(self) -> bool:
+        """Whether the logger is running or reconnecting."""
         return self.status in ("running", "reconnecting")
 
     def info(self) -> dict[str, Any]:
+        """Return a status summary, omitting None fields."""
         out: dict[str, Any] = {
             "id": self.id,
             "name": self.name,
@@ -479,7 +526,16 @@ class LoggerRegistry:
         manager_factory: Callable[[], ConnectionManager] | None = None,
         clock: Clock | None = None,
         threaded: bool = True,
-    ):
+    ) -> None:
+        """Create an empty registry.
+
+        Args:
+            config: Server settings (log directory).
+            manager_factory: Builds a connection manager per logger; defaults to
+                ``ConnectionManager(config)``.
+            clock: Time source; defaults to the module clock.
+            threaded: Whether started loggers run on their own thread.
+        """
         self.config = config
         self._manager_factory = manager_factory or (lambda: ConnectionManager(config))
         self._clock = clock
@@ -492,7 +548,7 @@ class LoggerRegistry:
         self,
         tags: list[str],
         program: str | None,
-        host: str | None,
+        host: str,
         interval_ms: float,
         mode: str,
         deadband: float,
@@ -500,6 +556,26 @@ class LoggerRegistry:
         max_duration_s: float,
         max_samples: int | None,
     ) -> dict[str, Any]:
+        """Validate, prepare and start a new logger.
+
+        Args:
+            tags: Tag names to log.
+            program: Program name used to resolve bare tag names.
+            host: Controller address, optionally with a ``/slot`` route.
+            interval_ms: Sampling interval in milliseconds (minimum enforced).
+            mode: ``on_change`` or ``every_sample``.
+            deadband: Minimum absolute change for numeric values.
+            name: Optional label used in the file name.
+            max_duration_s: Duration limit in seconds (clamped).
+            max_samples: Sample limit, or None for no limit.
+
+        Returns:
+            Logger id, file path, resolved tags and effective settings.
+
+        Raises:
+            LogixTagError: On invalid arguments, too many running loggers, or if
+                no tag can be sampled.
+        """
         if mode not in ("on_change", "every_sample"):
             raise LogixTagError("`mode` must be 'on_change' or 'every_sample'.")
         interval_ms = max(float(interval_ms), MIN_INTERVAL_MS)
@@ -561,6 +637,17 @@ class LoggerRegistry:
         return result
 
     def get(self, logger_id: str) -> Logger:
+        """Look up a logger by id.
+
+        Args:
+            logger_id: Identifier returned by ``start``.
+
+        Returns:
+            The logger.
+
+        Raises:
+            LogixTagError: If the id is unknown.
+        """
         with self._lock:
             logger = self._loggers.get(logger_id)
             known = ", ".join(self._loggers) or "none"
@@ -571,11 +658,17 @@ class LoggerRegistry:
         return logger
 
     def list(self) -> list[dict[str, Any]]:
+        """Return the info summary of every logger."""
         with self._lock:
             loggers = list(self._loggers.values())
         return [lg.info() for lg in loggers]
 
     def stop_all(self, reason: str = "shutdown") -> None:
+        """Stop every unfinished logger and close all their connections.
+
+        Args:
+            reason: Stop reason recorded in the logs.
+        """
         with self._lock:
             loggers = list(self._loggers.values())
         for lg in loggers:
@@ -625,6 +718,22 @@ def logger_data(
     limit: int,
     offset: int,
 ) -> dict[str, Any]:
+    """Return a page of raw log rows.
+
+    Args:
+        logger: Logger whose file is read.
+        since_s: Keep rows at or after this elapsed time, if given.
+        until_s: Keep rows at or before this elapsed time, if given.
+        tags: Restrict to these logged tags, if given.
+        limit: Page size (clamped to 1-1000).
+        offset: Rows to skip (minimum 0).
+
+    Returns:
+        Header, total matching rows, paging info and the page of rows.
+
+    Raises:
+        LogixTagError: If the log has no header or a tag was not logged.
+    """
     limit = max(1, min(int(limit), 1000))
     offset = max(0, int(offset))
     lines = read_log(logger.path)
@@ -663,6 +772,18 @@ def logger_data(
 
 
 def logger_summary(logger: Logger, tags: list[str] | None) -> dict[str, Any]:
+    """Summarize a log per tag, plus sample counts and communication outages.
+
+    Args:
+        logger: Logger whose file is read.
+        tags: Restrict to these logged tags; None means all.
+
+    Returns:
+        The summary dict.
+
+    Raises:
+        LogixTagError: If the log has no header or a tag was not logged.
+    """
     lines = read_log(logger.path)
     header = _header(lines)
     wanted = _check_tags(header, tags) or list(header["tags"])
@@ -710,7 +831,9 @@ def logger_summary(logger: Logger, tags: list[str] | None) -> dict[str, Any]:
     return summary
 
 
-def _holds(points: list[tuple[float, Any]], end_s: float):
+def _holds(
+    points: list[tuple[float, Any]], end_s: float
+) -> Iterator[tuple[Any, float]]:
     """Yield (value, seconds held) until the next logged value or the log end."""
     for i, (s, value) in enumerate(points):
         nxt = points[i + 1][0] if i + 1 < len(points) else end_s
@@ -796,6 +919,17 @@ def _csv_cell(value: Any) -> Any:
 
 
 def export_csv(logger: Logger) -> dict[str, Any]:
+    """Write the log as a CSV next to the JSONL file, carrying values forward.
+
+    Args:
+        logger: Logger whose file is read.
+
+    Returns:
+        The CSV path, row count and column names.
+
+    Raises:
+        LogixTagError: If the log has no header.
+    """
     lines = read_log(logger.path)
     header = _header(lines)
     tags = list(header["tags"])
