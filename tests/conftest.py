@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pycomm3 import CommError, Tag
@@ -8,15 +9,18 @@ from pycomm3 import CommError, Tag
 from logix_tag_mcp.config import Config
 from logix_tag_mcp.connection import ConnectionManager
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 def make_tag(
-    name,
-    data_type="DINT",
-    dims=None,
-    tag_type="atomic",
-    access="Read/Write",
-    alias=False,
-):
+    name: str,
+    data_type: str = "DINT",
+    dims: list[int] | None = None,
+    tag_type: str = "atomic",
+    access: str = "Read/Write",
+    alias: bool = False,
+) -> dict[str, Any]:
     dims = dims or [0, 0, 0]
     return {
         "tag_name": name,
@@ -29,7 +33,7 @@ def make_tag(
     }
 
 
-def default_tags():
+def default_tags() -> dict[str, dict[str, Any]]:
     tags = [
         make_tag("Motor1_Run", "BOOL"),
         make_tag("Conveyor_Speed", "REAL"),
@@ -47,8 +51,14 @@ def default_tags():
     return {t["tag_name"]: t for t in tags}
 
 
-def _member(name, dtype="DINT", array=0, bit=None, tdict=None):
-    info = {
+def _member(
+    name: str,
+    dtype: str = "DINT",
+    array: int = 0,
+    bit: int | None = None,
+    tdict: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    info: dict[str, Any] = {
         "tag_type": "struct" if tdict else "atomic",
         "data_type_name": dtype,
         "array": array,
@@ -60,7 +70,7 @@ def _member(name, dtype="DINT", array=0, bit=None, tdict=None):
     return name, info
 
 
-def _tdict(name, *members):
+def _tdict(name: str, *members: tuple[str, dict[str, Any]]) -> dict[str, Any]:
     return {
         "name": name,
         "attributes": [m[0] for m in members if not m[0].startswith("__")],
@@ -68,7 +78,7 @@ def _tdict(name, *members):
     }
 
 
-def default_data_types():
+def default_data_types() -> dict[str, dict[str, Any]]:
     limits = _tdict("Limits", _member("Lo", "REAL"), _member("Hi", "REAL"))
     recipe = _tdict(
         "Recipe",
@@ -96,7 +106,7 @@ def default_data_types():
     return {t["name"]: t for t in (limits, recipe, point, motor, module)}
 
 
-def struct_tags(types):
+def struct_tags(types: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         make_tag("Recipe1", "Recipe", tag_type="struct")
         | {"data_type": types["Recipe"]},
@@ -113,7 +123,9 @@ def struct_tags(types):
 
 
 class FakeDriver:
-    def __init__(self, host="fake", tags=None):
+    def __init__(
+        self, host: str = "fake", tags: dict[str, dict[str, Any]] | None = None
+    ) -> None:
         self.host = host
         self.data_types = default_data_types()
         if tags is None:
@@ -158,27 +170,32 @@ class FakeDriver:
         }
         self.opened = False
         self.closed = 0
-        self.read_calls: list[tuple] = []
+        self.read_calls: list[tuple[str, ...]] = []
         self.fail_next: list[Exception] = []
         self.refreshed = 0
-        self.writes: list[tuple] = []
+        self.writes: list[tuple[str, object]] = []
         self.write_errors: dict[str, str] = {}
         self.write_raises: list[Exception] = []
         self.overwrite: dict[str, object] = {}
 
-    def open(self):
+    def open(self) -> bool:
         self.opened = True
         return True
 
-    def close(self):
+    def close(self) -> None:
         self.closed += 1
         self.opened = False
 
-    def get_tag_list(self, program=None, cache=True, tag_namespace_filter=""):
+    def get_tag_list(
+        self,
+        program: str | None = None,
+        cache: bool = True,
+        tag_namespace_filter: str = "",
+    ) -> list[dict[str, Any]]:
         self.refreshed += 1
         return list(self.tags.values())
 
-    def get_plc_time(self):
+    def get_plc_time(self) -> Tag:
         return Tag(
             "get_plc_time",
             {
@@ -190,14 +207,14 @@ class FakeDriver:
             None,
         )
 
-    def read(self, *names):
+    def read(self, *names: str) -> Tag | list[Tag]:
         self.read_calls.append(names)
         if self.fail_next:
             raise self.fail_next.pop(0)
         out = [self._read_one(n) for n in names]
         return out[0] if len(out) == 1 else out
 
-    def write(self, *tags_values):
+    def write(self, *tags_values: object) -> Tag | list[Tag]:
         if len(tags_values) == 2 and isinstance(tags_values[0], str):
             tags_values = (tuple(tags_values),)
         results = []
@@ -212,7 +229,7 @@ class FakeDriver:
             results.append(Tag(name, value, "DINT", None))
         return results[0] if len(results) == 1 else results
 
-    def _read_one(self, name):
+    def _read_one(self, name: str) -> Tag:
         if name in self.denied:
             return Tag(name, None, None, "Permission denied")
         if name in self.errors:
@@ -237,14 +254,14 @@ class FakeDriver:
 
 
 @pytest.fixture
-def drivers():
+def drivers() -> list[FakeDriver]:
     return []
 
 
 @pytest.fixture
-def make_manager(drivers):
-    def _make(**cfg):
-        def factory(host, timeout):
+def make_manager(drivers: list[FakeDriver]) -> Callable[..., ConnectionManager]:
+    def _make(**cfg: object) -> ConnectionManager:
+        def factory(host: str, timeout: float) -> FakeDriver:
             d = FakeDriver(host)
             drivers.append(d)
             return d
@@ -255,7 +272,7 @@ def make_manager(drivers):
 
 
 @pytest.fixture
-def manager(make_manager):
+def manager(make_manager: Callable[..., ConnectionManager]) -> ConnectionManager:
     return make_manager(host="10.0.0.1")
 
 

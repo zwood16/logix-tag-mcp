@@ -1,30 +1,45 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import pytest
 from pycomm3 import CommError
 
 from logix_tag_mcp.connection import LogixTagError
 from logix_tag_mcp.tools import read_tags, refresh_tag_list
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
-def test_missing_host(make_manager):
+    from conftest import FakeDriver
+
+    from logix_tag_mcp.connection import ConnectionManager
+
+
+def test_missing_host(make_manager: Callable[..., ConnectionManager]) -> None:
     mgr = make_manager()
     with pytest.raises(LogixTagError, match="No controller host"):
         mgr.resolve_host(None)
 
 
-def test_default_and_explicit_host(make_manager):
+def test_default_and_explicit_host(
+    make_manager: Callable[..., ConnectionManager],
+) -> None:
     mgr = make_manager(host="10.0.0.1")
     assert mgr.resolve_host(None) == "10.0.0.1"
     assert mgr.resolve_host("10.0.0.9/1") == "10.0.0.9/1"
 
 
-def test_allowlist(make_manager):
+def test_allowlist(make_manager: Callable[..., ConnectionManager]) -> None:
     mgr = make_manager(host="10.0.0.1", allowed_hosts=("10.0.0.1", "10.0.0.2/1"))
     assert mgr.resolve_host("10.0.0.2/1") == "10.0.0.2/1"
     with pytest.raises(LogixTagError, match="not allowed"):
         mgr.resolve_host("10.0.0.3")
 
 
-def test_driver_cached_per_host(make_manager, drivers):
+def test_driver_cached_per_host(
+    make_manager: Callable[..., ConnectionManager], drivers: list[FakeDriver]
+) -> None:
     mgr = make_manager(host="a")
     mgr.run(None, lambda d: d.host)
     mgr.run(None, lambda d: d.host)
@@ -32,7 +47,9 @@ def test_driver_cached_per_host(make_manager, drivers):
     assert [d.host for d in drivers] == ["a", "b"]
 
 
-def test_reconnect_once_on_comm_error(manager, drivers):
+def test_reconnect_once_on_comm_error(
+    manager: ConnectionManager, drivers: list[FakeDriver]
+) -> None:
     manager.run(None, lambda d: None)
     drivers[0].fail_next.append(CommError("boom"))
     result = read_tags(manager, ["Motor1_Run"])
@@ -41,8 +58,10 @@ def test_reconnect_once_on_comm_error(manager, drivers):
     assert drivers[0].closed == 1
 
 
-def test_error_after_retry_includes_host(manager, drivers):
-    def always_fail(driver):
+def test_error_after_retry_includes_host(
+    manager: ConnectionManager, drivers: list[FakeDriver]
+) -> None:
+    def always_fail(driver: FakeDriver) -> None:
         raise CommError("down")
 
     with pytest.raises(LogixTagError, match="10.0.0.1"):
@@ -51,10 +70,12 @@ def test_error_after_retry_includes_host(manager, drivers):
     assert len(drivers) == 1
 
 
-def test_stale_cached_connection_retried_once(manager, drivers):
+def test_stale_cached_connection_retried_once(
+    manager: ConnectionManager, drivers: list[FakeDriver]
+) -> None:
     manager.run(None, lambda d: None)
 
-    def always_fail(driver):
+    def always_fail(driver: FakeDriver) -> None:
         raise CommError("down")
 
     with pytest.raises(LogixTagError, match="reachable"):
@@ -63,23 +84,23 @@ def test_stale_cached_connection_retried_once(manager, drivers):
     assert len(drivers) == 2
 
 
-def test_refresh(manager, drivers):
+def test_refresh(manager: ConnectionManager, drivers: list[FakeDriver]) -> None:
     out = refresh_tag_list(manager)
     assert drivers[0].refreshed == 1
     assert out["tag_count"] == len(drivers[0].tags)
 
 
-def test_open_response_error_becomes_clear_error():
+def test_open_response_error_becomes_clear_error() -> None:
     from pycomm3 import ResponseError
 
     from logix_tag_mcp.config import Config
     from logix_tag_mcp.connection import ConnectionManager
 
     class BadSlot:
-        def open(self):
+        def open(self) -> None:
             raise ResponseError("failed to get the plc name")
 
-        def close(self):
+        def close(self) -> None:
             pass
 
     mgr = ConnectionManager(
@@ -89,11 +110,13 @@ def test_open_response_error_becomes_clear_error():
         mgr.run(None, lambda d: None)
 
 
-def test_run_retry_false_does_not_retry(manager, drivers):
+def test_run_retry_false_does_not_retry(
+    manager: ConnectionManager, drivers: list[FakeDriver]
+) -> None:
     manager.run(None, lambda d: None)  # cache a driver
     calls = []
 
-    def fail(driver):
+    def fail(driver: FakeDriver) -> None:
         calls.append(driver)
         raise CommError("lost")
 

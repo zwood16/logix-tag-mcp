@@ -13,7 +13,7 @@ import inspect
 import json
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any, get_type_hints
+from typing import TYPE_CHECKING, Any, get_type_hints
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -51,6 +51,9 @@ from logix_tag_mcp.structs import (
 from logix_tag_mcp.values import to_jsonable
 from logix_tag_mcp.writes import write_tag
 
+if TYPE_CHECKING:
+    from pycomm3 import LogixDriver
+
 MAX_LIST_LIMIT = 1000
 NOT_FOUND_HINT = (
     "Not in the controller's online tag list. Check the name and `program`. Tags "
@@ -77,7 +80,7 @@ def _compact(d: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in d.items() if v is not None}
 
 
-def _no_access(external_access: Any) -> bool:
+def _no_access(external_access: str | None) -> bool:
     return external_access is None or str(external_access).strip().lower() == "none"
 
 
@@ -99,7 +102,7 @@ def controller_info(
         Dict with controller identity, programs, tasks, modules, tag_count and time.
     """
 
-    def _info(driver: Any) -> dict[str, Any]:
+    def _info(driver: LogixDriver) -> dict[str, Any]:
         info = driver.info
         rev = info.get("revision") or {}
         modules = info.get("modules") or {}
@@ -181,7 +184,7 @@ def list_tags(
         want_program = want_program[len(PROGRAM_PREFIX) :]
     want_type = (data_type or "").strip().lower()
 
-    def _list(driver: Any) -> list[dict[str, Any]]:
+    def _list(driver: LogixDriver) -> list[dict[str, Any]]:
         matches: list[dict[str, Any]] = []
         for full in sorted(driver.tags, key=str.lower):
             if _is_hidden(full):
@@ -278,7 +281,7 @@ def read_tags(
 
 
 def _read_entries(
-    driver: Any, tags: list[str], program: str | None
+    driver: LogixDriver, tags: list[str], program: str | None
 ) -> list[dict[str, Any]]:
     known = driver.tags
     resolved = [resolve(t, program, known) for t in tags]
@@ -397,7 +400,7 @@ def read_struct(
     """
     depth = max(1, min(int(depth), MAX_DEPTH))
 
-    def _run(driver: Any) -> dict[str, Any]:
+    def _run(driver: LogixDriver) -> dict[str, Any]:
         known = driver.tags
         full = resolve(tag, program, known)
         info = type_at(full, known)
@@ -449,7 +452,7 @@ def get_data_type(
         BOOLs only)}], member_count}. Unknown names raise an error with suggestions.
     """
 
-    def _get(driver: Any) -> dict[str, Any]:
+    def _get(driver: LogixDriver) -> dict[str, Any]:
         types = driver.data_types
         wanted = name.strip().lower()
         for key, tdict in types.items():
@@ -709,7 +712,9 @@ def _compact_json(result: Any) -> str:
     return json.dumps(result, separators=(",", ":"), ensure_ascii=False)
 
 
-def bind_manager(fn: Callable[..., Any], manager: Any) -> Callable[..., Any]:
+def bind_manager(
+    fn: Callable[..., Any], manager: ConnectionManager | LoggerRegistry
+) -> Callable[..., Any]:
     """Wrap ``fn(manager, ...)`` as ``tool(...)`` returning compact JSON text.
 
     The first parameter (`manager` or `registry`) is bound and hidden from the model.
